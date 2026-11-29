@@ -56,3 +56,10 @@ The dedicated workflow checks the exact PR head without a path filter. Local
 host fixture success is not new physical-phone evidence. Cat Food preserves the
 original user's baseline observation separately; neither repository may convert
 it into acceptance of this new wrapper or E2.
+
+The `ordinary-file-baseline` workflow job additionally executes the pinned IB
+source in a fresh hosted checkout. It records materialization, execution and
+the baseline marker in an immutable Kitchen attempt. AICI independently
+requires the selected stages to pass. The archived attempt preserves the
+engine's observed child exit even though the served command keeps its parent
+shell alive. Artifact upload remains a separate workflow step.

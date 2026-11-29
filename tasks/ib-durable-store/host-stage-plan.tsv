@@ -1,0 +1,4 @@
+stage_id	actor	required	selected	depends_on	claim
+materialization	kitchen	yes	yes	-	exact_source_handoff
+execution	kitchen	yes	yes	materialization	selected_source_test
+postcondition	kitchen	yes	yes	execution	ordinary_file_baseline

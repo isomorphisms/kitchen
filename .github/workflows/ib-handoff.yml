@@ -16,3 +16,51 @@ jobs:
           sh tests/ib-durable-store.sh
           sh tests/source-handoff.sh
           sh tests/source-handoff-attempts.sh
+          sh tests/ib-handoff-stage-results.sh
+  ordinary-file-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Read the committed IB source selection
+        id: selection
+        shell: sh
+        env:
+          KITCHEN_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$KITCHEN_SOURCE"
+          source=$(git show "$KITCHEN_SOURCE:tasks/ib-durable-store/handoff.tsv" | awk -F '\t' '$1 == "source" {print $2}')
+          test "${#source}" -eq 40
+          case $source in *[!0-9a-f]*) exit 1 ;; esac
+          printf 'source=%s\n' "$source" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: isomorphisms/IB
+          ref: ${{ steps.selection.outputs.source }}
+          path: .ib-source
+          persist-credentials: false
+      - name: Observe the actual pinned IB source handoff
+        shell: sh
+        env:
+          KITCHEN_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/ib-handoff"
+          sh "$GITHUB_WORKSPACE/tasks/ib-durable-store/3-host-stage-observations.sh" \
+            "$KITCHEN_SOURCE" "$GITHUB_WORKSPACE/.ib-source" "$RUNNER_TEMP/ib-handoff" 1
+      - name: Require the independent AICI verdict
+        uses: isomorphisms/ai-ci/stage-verdict@ffdbb41aa4ccb4a736dd79e83902cfa1051f3dd4
+        with:
+          plan: ${{ runner.temp }}/ib-handoff/attempt-1/plan.tsv
+          observations: ${{ runner.temp }}/ib-handoff/attempt-1/observations.tsv
+      - name: Retain exact host handoff evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ib-ordinary-file-host-attempt
+          path: ${{ runner.temp }}/ib-handoff/attempt-1
+          if-no-files-found: error
