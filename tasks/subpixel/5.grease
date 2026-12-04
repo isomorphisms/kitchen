@@ -18,7 +18,7 @@ var output = "$inputs/evidence"
 var compiler = "$compiler_source/stage/bin/x86_64-linux-gnu-gcc"
 var ike = "$inputs/bin/ike"
 var linker = '/usr/bin/x86_64-linux-gnu-gcc'
-test "$(realpath -- "$0")" = "$inputs/kitchen/tasks/subpixel/4.grease"
+test "$(realpath -- "$0")" = "$inputs/kitchen/tasks/subpixel/5.grease"
 
 printf 'Checking exact subpixel, independent oracle and tool sources\n'
 var producer_head = "$(git -C "$leaf" rev-parse HEAD)"
