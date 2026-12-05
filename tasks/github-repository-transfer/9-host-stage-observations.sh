@@ -55,8 +55,11 @@ record() {
 }
 
 fp=146408ab64fe52c62edaa414126cae5ec952b3ca
+fp_tree=d54ad8c73a838fc5ab1519ede6b748e3f678a066
 aici=76983db8e89eba874189baccad90c4aaca5cf6fd
+aici_tree=f612e4c0cd28c77f3028bcc032284a6050a8c671
 catfood=f6a5700e9df33a8f1f31b6029bd691d2c7a6d11f
+catfood_tree=119b5e73b569fae433f0ef9125bf8a2a0118730e
 eligible_receipt() {
     jq -e --arg fp "$fp" '
         .schema_version == 1 and .pipeline == "catfood-fp-kitchen-merge"
@@ -69,12 +72,13 @@ eligible_receipt() {
 exact_source_pins() {
     kitchen_tree=$(git -C "$root" rev-parse "$revision^{tree}") || return
     awk -F '\t' -v kitchen="$revision" -v tree="$kitchen_tree" \
-        -v fp="$fp" -v aici="$aici" -v catfood="$catfood" '
+        -v fp="$fp" -v fp_tree="$fp_tree" -v aici="$aici" -v aici_tree="$aici_tree" \
+        -v catfood="$catfood" -v catfood_tree="$catfood_tree" '
         NF != 4 || $4 != "https://github.com/isomorphisms/" $1 { exit 1 }
         $1 == "kitchen" && $2 == kitchen && $3 == tree { kitchen_ok++ }
-        $1 == "flexible-pipes" && $2 == fp { fp_ok++ }
-        $1 == "ai-ci" && $2 == aici { aici_ok++ }
-        $1 == "catfood" && $2 == catfood { catfood_ok++ }
+        $1 == "flexible-pipes" && $2 == fp && $3 == fp_tree { fp_ok++ }
+        $1 == "ai-ci" && $2 == aici && $3 == aici_tree { aici_ok++ }
+        $1 == "catfood" && $2 == catfood && $3 == catfood_tree { catfood_ok++ }
         END { exit !(NR == 4 && kitchen_ok == 1 && fp_ok == 1 && aici_ok == 1 && catfood_ok == 1) }
     ' "$source_pins"
 }

@@ -69,6 +69,36 @@ jobs:
             $2 == "composite-outcome" && $9 == "FAIL" && $13 == "REJECT_SCOPE" { action++ }
             END { exit !(envelope == 1 && checks == 1 && action == 1) }
           ' "$control/attempt-1/verdict.tsv"
+      - name: Reject each mismatched upstream source tree
+        shell: sh
+        env:
+          KITCHEN_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          observer=kitchen-observer/tasks/github-repository-transfer/9-host-stage-observations.sh
+          run="$RUNNER_TEMP/transfer-runs/catfood-fp-kitchen-merge-$GITHUB_RUN_ID"
+          pins="$RUNNER_TEMP/transfer-evidence/source-pins.tsv"
+          for owner in catfood ai-ci flexible-pipes; do
+            control="$RUNNER_TEMP/kitchen-transfer-wrong-tree-$owner"
+            mkdir "$control"
+            awk -F '\t' -v owner="$owner" '
+              BEGIN { OFS = "\t" }
+              $1 == owner { $3 = "0000000000000000000000000000000000000000"; changed++ }
+              { print }
+              END { exit !(changed == 1) }
+            ' "$pins" > "$control/source-pins.tsv"
+            sh "$observer" begin "$KITCHEN_SOURCE" "$control"
+            sh "$observer" observe "$KITCHEN_SOURCE" "$control" "$run" "$control/source-pins.tsv" success
+            attempt="$control/attempt-1"
+            awk -F '\t' '
+              $2 == "independent-merge-checks" && $4 == "PASS" && $5 == "WRONG_TARGET" { rejected++ }
+              END { exit !(rejected == 1) }
+            ' "$attempt/observations.tsv"
+            status=0
+            "$RUNNER_TEMP/aici-stage-verdict" normalize "$attempt/plan.tsv" \
+              "$attempt/observations.tsv" > "$attempt/verdict.tsv" || status=$?
+            test "$status" -eq 1
+          done
       - name: Preserve immutable stage results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -80,5 +110,7 @@ jobs:
             ${{ runner.temp }}/kitchen-transfer-attempt/attempt-1/stages/*.tsv
             ${{ runner.temp }}/kitchen-transfer-attempt/attempt-1/stages/.*.claimed/record.git-blob
             ${{ runner.temp }}/kitchen-transfer-control/attempt-1/*.tsv
+            ${{ runner.temp }}/kitchen-transfer-wrong-tree-*/source-pins.tsv
+            ${{ runner.temp }}/kitchen-transfer-wrong-tree-*/attempt-1/*.tsv
           include-hidden-files: true
           if-no-files-found: error
