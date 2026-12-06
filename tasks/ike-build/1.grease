@@ -1,0 +1,127 @@
+shopt --set errexit nounset pipefail
+
+var mode = "$1"
+shift
+var source_root = "$1"
+var commit = "$2"
+var ike = "$3"
+var ike_sha = "$4"
+var grease = "$5"
+var grease_sha = "$6"
+var ikefile_sha = "$7"
+var verifier = "$8"
+var verifier_sha = "$9"
+var plan = "${10}"
+var plan_sha = "${11}"
+var target = "${12}"
+shift 12
+
+proc refuse (message) {
+    printf 'Ike preparation refused %s\n' "$message" >&2
+    exit 2
+}
+
+proc check_path (path) {
+    var no_control = "$(printf '%s' "$path" | /usr/bin/env LC_ALL=C /usr/bin/tr -d '[:cntrl:]')"
+    test "$path" = "$no_control" || refuse 'path contains a control character'
+    case "$path" in /*) ;; *) refuse 'path must be absolute' ;; esac
+}
+
+proc check_file (path, expected, label) {
+    check_path "$path"
+    test -f "$path" || refuse "$label is missing"
+    test "$path" = "$(/usr/bin/realpath -e -- "$path")" || refuse "$label path is not canonical"
+    var actual = "$(/usr/bin/sha256sum < "$path" | /usr/bin/cut -d ' ' -f1)"
+    test "$expected" = "$actual" || refuse "$label digest mismatch"
+}
+
+test "$(/usr/bin/uname -s)" = Linux || refuse 'requires Linux'
+test "$(/usr/bin/uname -m)" = x86_64 || refuse 'requires x86-64'
+case "$target" in
+    ''|[!A-Za-z0-9_]*|*[!A-Za-z0-9_.-]*) refuse 'unsupported target' ;;
+esac
+printf '%s\n' "$commit" | /usr/bin/grep -Eq '^[0-9a-f]{40}$' || refuse 'requires a full source revision'
+check_path "$source_root"
+test -d "$source_root" || refuse 'source directory is missing'
+test "$source_root" = "$(/usr/bin/realpath -e -- "$source_root")" || refuse 'source path is not canonical'
+
+proc source_git (...arguments) {
+    /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C GIT_CONFIG_NOSYSTEM=1 \
+        GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_OPTIONAL_LOCKS=0 \
+        /usr/bin/git --no-pager --no-replace-objects -c core.hooksPath=/dev/null \
+        -c core.fsmonitor=false -c core.ignoreStat=false -c core.fileMode=true \
+        -C "$source_root" @arguments
+}
+
+proc check_source {
+    var actual_root = "$(source_git rev-parse --show-toplevel)"
+    var actual_commit = "$(source_git rev-parse --verify HEAD)"
+    test "$source_root" = "$actual_root" || refuse 'source path is not a checkout root'
+    test "$commit" = "$actual_commit" || refuse 'source revision mismatch'
+    # Checkout configuration may include a driver that Git status would execute.
+    try { source_git config --includes --get-regexp '^filter[.].*[.](clean|smudge|process)$' } > /dev/null
+    if (_error.code === 0) { refuse 'checkout configures Git content filters' }
+    if (_error.code !== 1) { refuse 'cannot inspect Git filter configuration' }
+    var index_flags = "$(source_git ls-files -v)"
+    if printf '%s\n' "$index_flags" | /usr/bin/grep '^[a-zS] ' > /dev/null {
+        refuse 'index hides tracked source'
+    }
+    var indexed = "$(source_git ls-files --stage)"
+    if printf '%s\n' "$indexed" | /usr/bin/grep '^160000 ' > /dev/null {
+        refuse 'checkout requires separate submodule closure verification'
+    }
+    var committed = "$(source_git ls-tree "$commit" -- Ikefile)"
+    var committed_blob = "$(printf '%s\n' "$committed" | /usr/bin/awk '$1 ~ /^100(644|755)$/ && $2 == "blob" { print $3 }')"
+    test -n "$committed_blob" || refuse 'Ikefile is not a committed regular file'
+    var indexed_ikefile = "$(source_git ls-files --stage -- Ikefile)"
+    var indexed_blob = "$(printf '%s\n' "$indexed_ikefile" | /usr/bin/awk '$1 ~ /^100(644|755)$/ && $3 == "0" { print $2 }')"
+    test "$indexed_blob" = "$committed_blob" || refuse 'Ikefile index blob differs from commit'
+    check_file "$source_root/Ikefile" "$ikefile_sha" Ikefile
+    var raw_blob = "$(source_git hash-object --no-filters -- "$source_root/Ikefile")"
+    test "$raw_blob" = "$committed_blob" || refuse 'Ikefile raw bytes differ from commit'
+    var tracked_state = "$(source_git status --porcelain --untracked-files=no --ignore-submodules=dirty)"
+    test -z "$tracked_state" || refuse 'tracked source changed'
+}
+
+check_source
+check_file "$ike" "$ike_sha" Ike
+check_file "$grease" "$grease_sha" Grease
+check_file "$verifier" "$verifier_sha" verifier
+check_file "$plan" "$plan_sha" plan
+for executable in "$ike" "$grease" "$verifier" {
+    test -x "$executable" || refuse 'approved executable is not executable'
+}
+
+proc hex (value) {
+    printf '%s' "$value" | /usr/bin/od -An -v -tx1 | /usr/bin/tr -d ' \n'
+}
+
+var expected_header = "$(printf 'schema\tike-fresh-plan-v1\nselected_target_hex\t%s\nrecipe_runner_mode\texternal-source-file\nrecipe_runner_identity_hex\t%s\n' "$(hex "$target")" "$(hex "$grease")")"
+test "$expected_header" = "$(/usr/bin/head -n 4 -- "$plan")" || refuse 'plan target or runner mismatch'
+
+if test "$mode" = check { exit 0 }
+test "$mode" = run || refuse 'unknown action'
+test "$#" = 1 || refuse 'requires exactly one fresh attempt directory'
+var attempt = "$1"
+check_path "$attempt"
+if test -e "$attempt" || test -L "$attempt" { refuse 'attempt already exists' }
+test "$attempt" = "$(/usr/bin/realpath -m -- "$attempt")" || refuse 'attempt path is not canonical'
+test -d "$(/usr/bin/dirname -- "$attempt")" || refuse 'attempt parent is missing'
+case "$attempt" in "$source_root"/*) refuse 'attempt must be outside the source checkout' ;; esac
+/usr/bin/mkdir -m 700 -- "$attempt" || refuse 'cannot reserve fresh attempt'
+var receipt = "$attempt/ike.tsv"
+
+cd -- "$source_root"
+try {
+    /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C TMPDIR="$attempt" \
+        IKE_RECIPE_RUNNER="$grease" IKE_IKEFILE_IDENTITY="sha256:$ikefile_sha" \
+        IKE_RECEIPT="$receipt" KITCHEN_IKE_ATTEMPT="$attempt" "$ike" "$target"
+}
+var ike_status = _error.code
+printf '%s\n' "$ike_status" > "$attempt/ike.exit"
+test "$ike_status" = 0 || exit "$ike_status"
+check_source
+check_file "$plan" "$plan_sha" plan
+check_file "$verifier" "$verifier_sha" verifier
+test -f "$receipt" && test ! -L "$receipt" || refuse 'missing regular Ike receipt'
+/usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C "$verifier" verify-plan "$receipt" "sha256:$ikefile_sha" "$plan"
