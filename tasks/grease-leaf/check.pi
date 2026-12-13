@@ -1,0 +1,87 @@
+"""Host controls for the exact A1 plan and selected Cat Food cells."""
+import hashlib
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from builtins import AssertionError
+
+args ∈ list[str] ← sys.argv
+if len(args) != 4:
+    sys.exit("usage: check.pi ITHON AICI_ROOT CATFOOD_ROOT")
+engine ∈ str ← str(Path(__file__).resolve().with_name("prepare.pi"))
+projection ∈ str ← args[2] + "/requirements/projections/a1-grease.tsv"
+matrix ∈ str ← args[3] + "/android/application-targets.tsv"
+aliases ∈ str ← args[3] + "/android/profiles/aliases.tsv"
+p ∈ str ← "a0981c2268ed3ffd4d56d30a429cb1254803dcefb6326e088878355327f8cbe8"
+m ∈ str ← "52ce2945a9eda14970bca968320d4b68e8004ddeae4ef11d575271d5624cf1a7"
+a ∈ str ← "8ab5d6e2d6f10007a7eab5f81c624996aa890a440fd2b39e118245b9b3fd11b5"
+revision ∈ str ← "fe73c4c55faa3378cb9c5b7f136b54c403bfd8f0"
+base ∈ list[str] ← [args[1], engine, projection, p, matrix, m, aliases, a, revision]
+expected ∈ str ← (
+    "schema\tkitchen-grease-leaf-plan-v1\nrequest_id\ta1-c67\nprojection_sha256\t" + p +
+    "\nleaf_build_owner\tdilapidated-shed/grease\nmatrix_owner\tisomorphisms/catfood" +
+    "\ncompanion_policy_owner\tisomorphisms/catfood\nprogram\tgrease\nimplementation\tnative-d" +
+    "\nsource_revision\t" + revision + "\ntarget\tmiro-a1\ntarget_abi\tarmeabi-v7a" +
+    "\ncompanion\tmiro-c67\ncompanion_abi\tarm64-v8a\nmatrix_sha256\t" + m +
+    "\naliases_sha256\t" + a + "\nscope\tbuild-plan-only\n"
+)
+
+def check(command ∈ list[str], cwd ∈ str, reason ∈ str, answer ∈ str) → None:
+    result ∈ subprocess.CompletedProcess ← subprocess.run(command, cwd=cwd, capture_output=True)
+    output ∈ bytes ← result.stdout
+    error ∈ bytes ← result.stderr
+    code ∈ int ← result.returncode
+    if output != bytes(answer.encode()) or bytes(error.strip()) != bytes(reason.encode()) or (code == 0) != (reason == ""):
+        raise AssertionError(str(command) + " got " + str(output) + " " + str(error))
+    print("PASS " + (reason if reason != "" else "exact plan"))
+
+def mutate(cwd ∈ str, index ∈ int, old ∈ str, new ∈ str) → list[str]:
+    command ∈ list[str] ← base.copy()
+    contents ∈ str ← Path(command[index]).read_text()
+    if old != "" and int(contents.count(old)) != 1:
+        raise AssertionError("mutation anchor")
+    path ∈ Path ← Path(cwd).joinpath("input with spaces.tsv")
+    changed ∈ str ← str(contents.replace(old, new)) if old != "" else contents
+    path.write_bytes(changed.encode())
+    command[index] ← str(path)
+    command[index+1] ← str(hashlib.sha256(path.read_bytes()).hexdigest())
+    return command
+
+with tempfile.TemporaryDirectory(prefix="A1 acceptance ") as directory:
+    folder ∈ str ← str(directory)
+    check(base, folder, "", expected)
+    check(base, folder, "", expected)
+    check(mutate(folder, 2, "", ""), folder, "", expected)
+    for index in [3, 5, 7]:
+        command ∈ list[str] ← base.copy()
+        command[index] ← "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        check(command, folder, "INPUT_DIGEST", "")
+    command ← base.copy()
+    command[2] ← "relative.tsv"
+    check(command, folder, "INPUT_PATH", "")
+    command[2] ← folder + "/absent"
+    check(command, folder, "INPUT_PATH", "")
+    command ← base.copy()
+    command[8] ← "gggggggggggggggggggggggggggggggggggggggg"
+    check(command, folder, "SOURCE_REVISION", "")
+    check(mutate(folder, 2, "non-cxx-only", "compiled-runtime"), folder, "A1_PROJECTION", "")
+    check(mutate(folder, 4, "\tpaired\n", "\tactive\n"), folder, "TARGET_PAIR", "")
+    check(mutate(folder, 4, "\tactive\n", "\tpaired\n"), folder, "TARGET_PAIR", "")
+    check(mutate(folder, 4, "c67\tMIRO_C67", "c67\tTAB_P10"), folder, "TARGET_MODEL", "")
+    check(mutate(folder, 6, "selector\tc67\tmiro-c67", "selector\tc67\tsvitoo-tab-p10"), folder, "TARGET_MODEL", "")
+    check(mutate(folder, 6, "selector\tphone", "selector\tc67"), folder, "ALIAS_ROW", "")
+    check(mutate(folder, 6, "canonical\tmiro-c67", "selector\tmiro-c67"), folder, "TARGET_MODEL", "")
+    check(mutate(folder, 6, "model\tMIRO A1\tmiro-a1", "model\tMIRO A1\tmiro-c67"), folder, "TARGET_MODEL", "")
+    check(mutate(folder, 6, "product\tMiro_C67\tmiro-c67", "product\tMiro_C67\tsvitoo-tab-p10"), folder, "TARGET_MODEL", "")
+    check(mutate(folder, 4, "target\tdevice", "target\thost"), folder, "TARGET_SCHEMA", "")
+    check(mutate(folder, 4, "c67\tMIRO_C67", "phone\tMIRO_C67"), folder, "TARGET_ROW", "")
+    check(mutate(folder, 4, "armeabi-v7a", "abi with spaces"), folder, "TARGET_ABI", "")
+    check(mutate(folder, 6, "aliases-v1", "aliases-v2"), folder, "ALIAS_SCHEMA", "")
+    # Changing only a supported alias outside the selected pair has no effect
+    # on the chosen devices, even though the input digest changes.
+    unrelated ∈ list[str] ← mutate(folder, 6, "product\tTAB_P10_ROW", "product\tTAB_P10_TEST")
+    check(unrelated, folder, "", expected.replace(a, unrelated[7]))
+    # Changing a trusted matrix cell must affect output. The host has no ABI default.
+    variant ∈ list[str] ← mutate(folder, 4, "armeabi-v7a", "test-abi")
+    check(variant, folder, "", expected.replace(m, variant[5]).replace("armeabi-v7a", "test-abi"))

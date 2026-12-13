@@ -1,0 +1,109 @@
+"""Emit the complete, source-only A1 leaf assignment for independent admission."""
+import hashlib
+import re
+import sys
+from pathlib import Path
+
+A1 ∈ str ← "a0981c2268ed3ffd4d56d30a429cb1254803dcefb6326e088878355327f8cbe8"
+
+def snapshot(name ∈ str, pin ∈ str) → list[str]:
+    path ∈ Path ← Path(name)
+    if not path.is_absolute() or not path.is_file():
+        sys.exit("INPUT_PATH")
+    raw ∈ bytes ← path.read_bytes()
+    if str(hashlib.sha256(raw).hexdigest()) != pin:
+        sys.exit("INPUT_DIGEST")
+    return raw.decode("utf-8").splitlines()
+
+def identifiers(lines ∈ list[str]) → dict[str, str]:
+    if not lines or lines[0] != "# catfood-android-profile-aliases-v1":
+        sys.exit("ALIAS_SCHEMA")
+    lookup ∈ dict[str, str] ← {}
+    for line in lines[1:]:
+        if line.startswith("#"):
+            continue
+        row ∈ list[str] ← line.split("\t")
+        if len(row) != 3 or "" in row:
+            sys.exit("ALIAS_ROW")
+        name ∈ str ← row[1]
+        if row[0] == "model" or row[0] == "product":
+            name ← str(name.upper().replace(" ", "_"))
+        elif row[0] != "selector" and row[0] != "canonical":
+            sys.exit("ALIAS_ROW")
+        key ∈ str ← row[0] + "\t" + name
+        if key in lookup:
+            sys.exit("ALIAS_ROW")
+        lookup[key] ← row[2]
+    return lookup
+
+def resolve(lines ∈ list[str], aliases ∈ dict[str, str]) → dict[str, list[str]]:
+    if not lines or lines[0] != "target\tdevice\tabi\tpriority":
+        sys.exit("TARGET_SCHEMA")
+    cells ∈ dict[str, list[str]] ← {}
+    selectors ∈ list[str] ← []
+    for line in lines[1:]:
+        row ∈ list[str] ← line.split("\t")
+        if len(row) != 4 or "" in row or row[0] in selectors:
+            sys.exit("TARGET_ROW")
+        selectors.append(row[0])
+        role ∈ str ← row[3]
+        if role == "active":
+            continue
+        if role in cells or (role != "primary" and role != "paired"):
+            sys.exit("TARGET_PAIR")
+        model ∈ str ← aliases.get("selector\t" + row[0], "")
+        if model == "" or str(aliases.get("canonical\t" + model, "")) != model:
+            sys.exit("TARGET_MODEL")
+        if str(aliases.get("model\t" + row[1], "")) != model or str(aliases.get("product\t" + row[1], model)) != model:
+            sys.exit("TARGET_MODEL")
+        if not bool(re.fullmatch("[a-z0-9_-]+", row[2])):
+            sys.exit("TARGET_ABI")
+        cells[role] ← [model, row[2]]
+    if not ("primary" in cells and "paired" in cells):
+        sys.exit("TARGET_PAIR")
+    return cells
+
+args ∈ list[str] ← sys.argv
+if len(args) != 8:
+    sys.exit("usage: prepare.pi PROJECTION SHA256 MATRIX SHA256 ALIASES SHA256 SOURCE_REVISION")
+if not bool(re.fullmatch("[0-9a-f]{40}", args[7])):
+    sys.exit("SOURCE_REVISION")
+projection ∈ list[str] ← snapshot(args[1], args[2])
+if args[2] != A1:
+    sys.exit("A1_PROJECTION")
+# Only the exact reviewed projection can select this task. It includes the
+# non-C++ correction. The native D choice still needs independent qualification.
+decisions ∈ dict[str, str] ← {}
+for line in projection:
+    parts ∈ list[str] ← line.split("\t")
+    if parts[0] == "obligation":
+        pair ∈ list[str] ← parts[2].split("=", 1)
+        decisions[pair[0]] ← pair[1]
+    else:
+        decisions[parts[0]] ← parts[1]
+matrix ∈ list[str] ← snapshot(args[3], args[4])
+lookup ∈ dict[str, str] ← identifiers(snapshot(args[5], args[6]))
+cells ∈ dict[str, list[str]] ← resolve(matrix, lookup)
+primary ∈ list[str] ← cells["primary"]
+paired ∈ list[str] ← cells["paired"]
+if primary[0] != decisions["target"] or paired[0] != "miro-c67":
+    sys.exit("TARGET_MODEL")
+plan ∈ list[str] ← [
+    "schema\tkitchen-grease-leaf-plan-v1",
+    "request_id\t" + decisions["request_id"],
+    "projection_sha256\t" + args[2],
+    "leaf_build_owner\t" + decisions["leaf_build_owner"],
+    "matrix_owner\t" + decisions["matrix_owner"],
+    "companion_policy_owner\t" + decisions["companion_policy_owner"],
+    "program\t" + decisions["program"],
+    "implementation\tnative-d",
+    "source_revision\t" + args[7],
+    "target\t" + primary[0],
+    "target_abi\t" + primary[1],
+    "companion\t" + paired[0],
+    "companion_abi\t" + paired[1],
+    "matrix_sha256\t" + args[4],
+    "aliases_sha256\t" + args[6],
+    "scope\tbuild-plan-only"
+]
+sys.stdout.buffer.write((str("\n".join(plan)) + "\n").encode())
