@@ -9,7 +9,7 @@ on:
       - ".github/workflows/lua-interpreter.yml"
   push:
     branches:
-      - main
+      - kitchen
     paths:
       - "tasks/lua-interpreter/**"
       - "tests/lua-interpreter.sh"
