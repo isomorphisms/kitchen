@@ -38,3 +38,32 @@ same raw bytes at its working path. Configured Git content filters and index
 flags hiding tracked files cause refusal. Submodule and untracked inputs must
 be admitted separately by the caller that owns the source closure.
 This is disposable host preparation, prior to joint caller integration.
+
+For the independently owned Subpixel recipe, the caller can prefix the same
+arguments with `--recipe-context GRAPH_DIR BINDINGS BINDINGS_SHA`. The
+standalone program uses the committed `GRAPH_DIR/Ikefile` and runs Ike from its
+parent directory. `GRAPH_DIR` consists of slash-separated safe relative
+components beginning with an ASCII letter, digit or underscore. Kitchen checks
+the full checkout and requires the graph directory to resolve to its supplied
+location inside that checkout.
+
+The binding file contains exactly four LF-terminated TSV rows in this order.
+
+| Key | Admitted value |
+| --- | --- |
+| `ICK_SOURCE_DIR` | Canonical absolute path to the ICK checkout directory |
+| `ICK_CC` | Canonical absolute path to the compiler executable |
+| `HOST_LINKER` | Canonical absolute path to the host-linking executable |
+| `LEAF_ROOT` | Canonical absolute path to the producer checkout directory |
+
+The version 2 program checks the binding bytes before emission and execution,
+checks the paths, and exports these four build bindings inside the existing
+fixed environment. The caller owns the binding values and independent
+verification of the compiler, linker and checkout identities. The unprefixed
+invocation still emits the original version 1 program.
+
+`tests/ike-build-recipe-context.grease` accepts the same five fixture arguments
+as `tests/ike-build.grease`. It exercises a nested committed graph with real
+Ike and Grease, receipt verification, exact emitted body bytes, the explicit
+target, isolation from inherited environment values, dirty checkout refusal,
+and rejection of stale and unauthorized binding rows.

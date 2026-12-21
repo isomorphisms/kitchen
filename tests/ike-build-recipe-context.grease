@@ -1,0 +1,92 @@
+#!/usr/bin/env grease
+shopt --set errexit nounset pipefail
+
+if (int($#) !== 5) {
+    echo 'requires KITCHEN_ROOT GREASE IKE VERIFIER NEW_FIXTURE_DIRECTORY' >&2
+    exit 2
+}
+var kitchen = "$1"
+var grease = "$2"
+var ike = "$3"
+var verifier = "$4"
+var fixture = "$5"
+var source = "$fixture/source"
+var graph = 'nested/graph'
+var bindings = "$fixture/caller's recipe bindings.tsv"
+var plan = "$fixture/plan.tsv"
+var program = "$fixture/prepared.grease"
+var attempt = "$fixture/attempt"
+var compiler_source = "$fixture/compiler 'source'"
+var leaf = "$fixture/leaf with spaces"
+var linker = '/usr/bin/true'
+var compiler = '/usr/bin/false'
+
+mkdir -m 700 -- "$fixture"
+mkdir -p -- "$source/$graph" "$compiler_source" "$leaf" "$fixture/launch"
+var recipe = r'printf "%s\n" "$(pwd -P)" "$ICK_SOURCE_DIR" "$ICK_CC" "$HOST_LINKER" "$LEAF_ROOT" "${KITCHEN_CONTEXT_POISON:-}" > "$KITCHEN_IKE_ATTEMPT/result"'
+printf '%s\n' 'accept depends on' '    exit 97' > "$source/Ikefile"
+printf '%s\n' 'accept depends on' "    $recipe" > "$source/$graph/Ikefile"
+printf 'unchanged\n' > "$source/other.txt"
+git -C "$source" init -q
+git -C "$source" add -- .
+git -C "$source" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm 'Independent nested Ike fixture'
+var source_head = "$(git -C "$source" rev-parse HEAD)"
+
+proc hash (path) {
+    sha256sum < "$path" | cut -d ' ' -f1
+}
+
+proc hex (value) {
+    printf '%s' "$value" | od -An -v -tx1 | tr -d ' \n'
+}
+
+printf 'ICK_SOURCE_DIR\t%s\nICK_CC\t%s\nHOST_LINKER\t%s\nLEAF_ROOT\t%s\n' \
+    "$compiler_source" "$compiler" "$linker" "$leaf" > "$bindings"
+printf 'schema\tike-fresh-plan-v1\nselected_target_hex\t616363657074\nrecipe_runner_mode\texternal-source-file\nrecipe_runner_identity_hex\t%s\n' \
+    "$(hex "$grease")" > "$plan"
+printf 'rule\t0\t616363657074\nrecipe\t1\t616363657074\t%s\t0\n' "$(hex "$recipe")" >> "$plan"
+
+var binding_digest = "$(hash "$bindings")"
+var graph_digest = "$(hash "$source/$graph/Ikefile")"
+proc prepare (context, digest, ...arguments) {
+    "$grease" "$kitchen/tasks/ike-build/prepare.grease" \
+        --recipe-context "$context" "$bindings" "$digest" \
+        "$source" "$source_head" "$ike" "$(hash "$ike")" "$grease" "$(hash "$grease")" \
+        "$graph_digest" "$verifier" "$(hash "$verifier")" "$plan" "$(hash "$plan")" \
+        accept @arguments
+}
+
+cd -- "$fixture/launch"
+prepare "$graph" "$binding_digest" > "$program"
+prepare "$graph" "$binding_digest" accept > "$fixture/explicit.grease"
+cmp -- "$program" "$fixture/explicit.grease"
+tail -n +3 -- "$program" | cmp -- "$kitchen/tasks/ike-build/2.grease" -
+env ICK_CC=/usr/bin/true KITCHEN_CONTEXT_POISON=poison \
+    "$grease" "$program" "$attempt"
+printf '%s\n' "$source/$graph" "$compiler_source" "$compiler" "$linker" "$leaf" '' > "$fixture/expected"
+cmp -- "$fixture/expected" "$attempt/result"
+"$verifier" verify-plan "$attempt/ike.tsv" "sha256:$graph_digest" "$plan"
+
+try { prepare "../$graph" "$binding_digest" } > "$fixture/refused.out" 2> "$fixture/refused.err"
+if (_error.code !== 2) { exit 1 }
+test ! -s "$fixture/refused.out"
+grep -Fq 'safe checkout-relative subdirectory' "$fixture/refused.err"
+
+printf 'changed\n' >> "$source/other.txt"
+try { "$grease" "$program" "$fixture/changed-source" } > "$fixture/refused.out" 2> "$fixture/refused.err"
+if (_error.code !== 2) { exit 1 }
+test ! -e "$fixture/changed-source"
+grep -Fq 'tracked source changed' "$fixture/refused.err"
+git -C "$source" restore -- other.txt
+
+sed -i 's/^ICK_CC\t/LD_PRELOAD\t/' "$bindings"
+try { "$grease" "$program" "$fixture/changed-bindings" } > "$fixture/refused.out" 2> "$fixture/refused.err"
+if (_error.code !== 2) { exit 1 }
+test ! -e "$fixture/changed-bindings"
+grep -Fq 'recipe bindings digest mismatch' "$fixture/refused.err"
+try { prepare "$graph" "$(hash "$bindings")" } > "$fixture/refused.out" 2> "$fixture/refused.err"
+if (_error.code !== 2) { exit 1 }
+test ! -s "$fixture/refused.out"
+grep -Fq 'invalid recipe bindings' "$fixture/refused.err"
+
+echo 'PASS recipe context: committed nested graph, admitted environment and refusal controls'

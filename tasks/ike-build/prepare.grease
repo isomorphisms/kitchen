@@ -1,6 +1,19 @@
 #!/usr/bin/env grease
 shopt --set errexit nounset pipefail
 
+var context = false
+var graph_dir = ''
+var bindings = ''
+var bindings_sha = ''
+if (int($#) >= 12) {
+    if test "$1" = --recipe-context {
+        setvar context = true
+        setvar graph_dir = "$2"
+        setvar bindings = "$3"
+        setvar bindings_sha = "$4"
+        shift 4
+    }
+}
 if (int($#) < 12 or int($#) > 13) {
     echo 'Ike preparation requires its source and material bindings and at most one target' >&2
     exit 2
@@ -26,14 +39,31 @@ if test "$actual" != "$grease_sha" {
     exit 2
 }
 var script = "$(/usr/bin/realpath -e -- "$0")"
-var body = "$(/usr/bin/dirname -- "$script")/1.grease"
-"$grease" "$body" check "$@"
+var task_dir = "$(/usr/bin/dirname -- "$script")"
+var body = "$task_dir/1.grease"
 
-printf '%s\n' '#!/usr/bin/env grease'
-printf 'set -- run'
-for value in "$@" {
+proc emit_argument (value) {
     var escaped = "$(printf '%s' "$value" | /usr/bin/sed "s/'/'\\\\''/g")"
     printf " '%s'" "$escaped"
+}
+
+if (context) {
+    setvar body = "$task_dir/2.grease"
+    /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C "$grease" "$body" check-context \
+        "$graph_dir" "$bindings" "$bindings_sha" "$@"
+    printf '%s\n' '#!/usr/bin/env grease'
+    printf 'set -- run-context'
+    emit_argument "$graph_dir"
+    emit_argument "$bindings"
+    emit_argument "$bindings_sha"
+} else {
+    "$grease" "$body" check "$@"
+    printf '%s\n' '#!/usr/bin/env grease'
+    printf 'set -- run'
+}
+
+for value in "$@" {
+    emit_argument "$value"
 }
 printf ' "$@"\n'
 /usr/bin/cat -- "$body"
