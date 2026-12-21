@@ -39,8 +39,7 @@ if test "$actual" != "$grease_sha" {
     exit 2
 }
 var script = "$(/usr/bin/realpath -e -- "$0")"
-var task_dir = "$(/usr/bin/dirname -- "$script")"
-var body = "$task_dir/1.grease"
+var body = "$(/usr/bin/dirname -- "$script")/2.grease"
 
 proc emit_argument (value) {
     var escaped = "$(printf '%s' "$value" | /usr/bin/sed "s/'/'\\\\''/g")"
@@ -48,7 +47,6 @@ proc emit_argument (value) {
 }
 
 if (context) {
-    setvar body = "$task_dir/2.grease"
     /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C "$grease" "$body" check-context \
         "$graph_dir" "$bindings" "$bindings_sha" "$@"
     printf '%s\n' '#!/usr/bin/env grease'

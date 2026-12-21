@@ -2,10 +2,21 @@ shopt --set errexit nounset pipefail
 
 var mode = "$1"
 shift
-var graph_dir = "$1"
-var bindings = "$2"
-var bindings_sha = "$3"
-shift 3
+var context = false
+var graph_dir = ''
+var bindings = ''
+var bindings_sha = ''
+case "$mode" in
+    check|run) ;;
+    check-context|run-context)
+        setvar context = true
+        setvar graph_dir = "$1"
+        setvar bindings = "$2"
+        setvar bindings_sha = "$3"
+        shift 3
+        ;;
+    *) echo 'Ike preparation refused unknown action' >&2; exit 2 ;;
+esac
 var source_root = "$1"
 var commit = "$2"
 var ike = "$3"
@@ -49,13 +60,17 @@ check_path "$source_root"
 test -d "$source_root" || refuse 'source directory is missing'
 test "$source_root" = "$(/usr/bin/realpath -e -- "$source_root")" || refuse 'source path is not canonical'
 
-printf '%s\n' "$graph_dir" | /usr/bin/grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$' ||
-    refuse 'graph directory must be a safe checkout-relative subdirectory'
-var work_dir = "$source_root/$graph_dir"
-check_path "$work_dir"
-test -d "$work_dir" || refuse 'graph directory is missing'
-test "$work_dir" = "$(/usr/bin/realpath -e -- "$work_dir")" || refuse 'graph directory path is not canonical'
-var graph = "$graph_dir/Ikefile"
+var work_dir = "$source_root"
+var graph = 'Ikefile'
+if (context) {
+    printf '%s\n' "$graph_dir" | /usr/bin/grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$' ||
+        refuse 'graph directory must be a safe checkout-relative subdirectory'
+    setvar work_dir = "$source_root/$graph_dir"
+    check_path "$work_dir"
+    test -d "$work_dir" || refuse 'graph directory is missing'
+    test "$work_dir" = "$(/usr/bin/realpath -e -- "$work_dir")" || refuse 'graph directory path is not canonical'
+    setvar graph = "$graph_dir/Ikefile"
+}
 
 proc source_git (...arguments) {
     /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C GIT_CONFIG_NOSYSTEM=1 \
@@ -110,30 +125,34 @@ check_file "$ike" "$ike_sha" Ike
 check_file "$grease" "$grease_sha" Grease
 check_file "$verifier" "$verifier_sha" verifier
 check_file "$plan" "$plan_sha" plan
-check_file "$bindings" "$bindings_sha" 'recipe bindings'
 for executable in "$ike" "$grease" "$verifier" {
     test -x "$executable" || refuse 'approved executable is not executable'
 }
 
-var binding_values = "$(LC_ALL=C /usr/bin/awk -F '\t' '
-    BEGIN { split("ICK_SOURCE_DIR ICK_CC HOST_LINKER LEAF_ROOT", names, " ") }
-    NF != 2 || $1 != names[NR] || $2 == "" || $2 ~ /[[:cntrl:]]/ { invalid = 1 }
-    { values[NR] = $2 }
-    END { if (!invalid && NR == 4) for (i = 1; i <= 4; i++) print values[i] }
-' "$bindings")"
-test -n "$binding_values" || refuse 'invalid recipe bindings'
-var ick_source = "$(printf '%s\n' "$binding_values" | /usr/bin/sed -n '1p')"
-var ick_cc = "$(printf '%s\n' "$binding_values" | /usr/bin/sed -n '2p')"
-var host_linker = "$(printf '%s\n' "$binding_values" | /usr/bin/sed -n '3p')"
-var leaf_root = "$(printf '%s\n' "$binding_values" | /usr/bin/sed -n '4p')"
-printf 'ICK_SOURCE_DIR\t%s\nICK_CC\t%s\nHOST_LINKER\t%s\nLEAF_ROOT\t%s\n' \
-    "$ick_source" "$ick_cc" "$host_linker" "$leaf_root" | /usr/bin/cmp -s -- "$bindings" - ||
-    refuse 'invalid recipe binding bytes'
-check_binding_path ICK_SOURCE_DIR "$ick_source" directory
-check_binding_path ICK_CC "$ick_cc" executable
-check_binding_path HOST_LINKER "$host_linker" executable
-check_binding_path LEAF_ROOT "$leaf_root" directory
-check_file "$bindings" "$bindings_sha" 'recipe bindings'
+var recipe_environment = []
+if (context) {
+    check_file "$bindings" "$bindings_sha" 'recipe bindings'
+    var binding_values = "$(LC_ALL=C /usr/bin/awk -F '\t' '
+        BEGIN { split("ICK_SOURCE_DIR ICK_CC HOST_LINKER LEAF_ROOT", names, " ") }
+        NF != 2 || $1 != names[NR] || $2 == "" || $2 ~ /[[:cntrl:]]/ { invalid = 1 }
+        { values[NR] = $2 }
+        END { if (!invalid && NR == 4) for (i = 1; i <= 4; i++) print values[i] }
+    ' "$bindings")"
+    test -n "$binding_values" || refuse 'invalid recipe bindings'
+    var ick_source = "$(printf '%s\n' "$binding_values" | /usr/bin/sed -n '1p')"
+    var ick_cc = "$(printf '%s\n' "$binding_values" | /usr/bin/sed -n '2p')"
+    var host_linker = "$(printf '%s\n' "$binding_values" | /usr/bin/sed -n '3p')"
+    var leaf_root = "$(printf '%s\n' "$binding_values" | /usr/bin/sed -n '4p')"
+    printf 'ICK_SOURCE_DIR\t%s\nICK_CC\t%s\nHOST_LINKER\t%s\nLEAF_ROOT\t%s\n' \
+        "$ick_source" "$ick_cc" "$host_linker" "$leaf_root" | /usr/bin/cmp -s -- "$bindings" - ||
+        refuse 'invalid recipe binding bytes'
+    check_binding_path ICK_SOURCE_DIR "$ick_source" directory
+    check_binding_path ICK_CC "$ick_cc" executable
+    check_binding_path HOST_LINKER "$host_linker" executable
+    check_binding_path LEAF_ROOT "$leaf_root" directory
+    check_file "$bindings" "$bindings_sha" 'recipe bindings'
+    setvar recipe_environment = :| ICK_SOURCE_DIR="$ick_source" ICK_CC="$ick_cc" HOST_LINKER="$host_linker" LEAF_ROOT="$leaf_root" |
+}
 
 proc hex (value) {
     printf '%s' "$value" | /usr/bin/od -An -v -tx1 | /usr/bin/tr -d ' \n'
@@ -142,8 +161,7 @@ proc hex (value) {
 var expected_header = "$(printf 'schema\tike-fresh-plan-v1\nselected_target_hex\t%s\nrecipe_runner_mode\texternal-source-file\nrecipe_runner_identity_hex\t%s\n' "$(hex "$target")" "$(hex "$grease")")"
 test "$expected_header" = "$(/usr/bin/head -n 4 -- "$plan")" || refuse 'plan target or runner mismatch'
 
-if test "$mode" = check-context { exit 0 }
-test "$mode" = run-context || refuse 'unknown action'
+case "$mode" in check|check-context) exit 0 ;; esac
 test "$#" = 1 || refuse 'requires exactly one fresh attempt directory'
 var attempt = "$1"
 check_path "$attempt"
@@ -157,7 +175,7 @@ var receipt = "$attempt/ike.tsv"
 cd -- "$work_dir"
 try {
     /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C TMPDIR="$attempt" \
-        ICK_SOURCE_DIR="$ick_source" ICK_CC="$ick_cc" HOST_LINKER="$host_linker" LEAF_ROOT="$leaf_root" \
+        @recipe_environment \
         IKE_RECIPE_RUNNER="$grease" IKE_IKEFILE_IDENTITY="sha256:$ikefile_sha" \
         IKE_RECEIPT="$receipt" KITCHEN_IKE_ATTEMPT="$attempt" "$ike" "$target"
 }
@@ -166,7 +184,7 @@ printf '%s\n' "$ike_status" > "$attempt/ike.exit"
 test "$ike_status" = 0 || exit "$ike_status"
 check_source
 check_file "$plan" "$plan_sha" plan
-check_file "$bindings" "$bindings_sha" 'recipe bindings'
+if (context) { check_file "$bindings" "$bindings_sha" 'recipe bindings' }
 check_file "$verifier" "$verifier_sha" verifier
 test -f "$receipt" && test ! -L "$receipt" || refuse 'missing regular Ike receipt'
 /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C "$verifier" verify-plan "$receipt" "sha256:$ikefile_sha" "$plan"

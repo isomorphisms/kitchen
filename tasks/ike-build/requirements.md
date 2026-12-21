@@ -59,8 +59,9 @@ The binding file contains exactly four LF-terminated TSV rows in this order.
 The version 2 program checks the binding bytes before emission and execution,
 checks the paths, and exports these four build bindings inside the existing
 fixed environment. The caller owns the binding values and independent
-verification of the compiler, linker and checkout identities. The unprefixed
-invocation still emits the original version 1 program.
+verification of the compiler, linker and checkout identities. Both invocation
+forms use the shared version 2 program. The unprefixed form still uses the
+root Ikefile and the original fixed environment.
 
 `tests/ike-build-recipe-context.grease` accepts the same five fixture arguments
 as `tests/ike-build.grease`. It exercises a nested committed graph with real
