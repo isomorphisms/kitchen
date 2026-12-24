@@ -1,0 +1,159 @@
+#!/usr/bin/env grease
+shopt --set errexit nounset pipefail
+
+if (int($#) !== 5) {
+    echo 'requires KITCHEN_ROOT GREASE IKE VERIFIER NEW_FIXTURE_DIRECTORY' >&2
+    exit 2
+}
+var kitchen = "$1"
+var grease = "$2"
+var ike = "$3"
+var verifier = "$4"
+var fixture = "$5"
+mkdir -m 700 -- "$fixture"
+var source = "$fixture/source with 'quotes'"
+var first_launch = "$fixture/launch with spaces"
+var second_launch = "$fixture/launch with 'quotes'"
+mkdir -- "$source" "$first_launch" "$second_launch"
+
+proc hash (path) {
+    sha256sum < "$path" | cut -d ' ' -f1
+}
+
+proc hex (value) {
+    printf '%s' "$value" | od -An -v -tx1 | tr -d ' \n'
+}
+
+var recipe = r'printf "%s\n" kitchen-ike-prepared > "$KITCHEN_IKE_ATTEMPT/result"'
+printf '%s\n' 'unapproved depends on' '    exit 97' 'build depends on' "    $recipe" > "$source/Ikefile"
+printf '%s\n' 'Ikefile text eol=lf filter=fixture' > "$source/.gitattributes"
+git -C "$source" init -q
+git -C "$source" add Ikefile .gitattributes
+git -C "$source" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm 'Independent Ike fixture'
+var commit = "$(git -C "$source" rev-parse HEAD)"
+var plan = "$fixture/caller's plan.tsv"
+printf '%s\n' 'schema	ike-fresh-plan-v1' > "$plan"
+printf 'selected_target_hex\t%s\nrecipe_runner_mode\texternal-source-file\nrecipe_runner_identity_hex\t%s\n' \
+    "$(hex build)" "$(hex "$grease")" >> "$plan"
+printf 'rule\t0\t%s\nrecipe\t1\t%s\t%s\t0\n' "$(hex build)" "$(hex build)" "$(hex "$recipe")" >> "$plan"
+
+var ike_sha = "$(hash "$ike")"
+var grease_sha = "$(hash "$grease")"
+var verifier_sha = "$(hash "$verifier")"
+var ikefile_sha = "$(hash "$source/Ikefile")"
+var plan_sha = "$(hash "$plan")"
+var prepared = "$fixture/approved invocation.grease"
+proc prepare (...arguments) {
+    "$grease" "$kitchen/tasks/ike-build/prepare.grease" "$source" "$commit" \
+        "$ike" "$ike_sha" "$grease" "$grease_sha" "$ikefile_sha" \
+        "$verifier" "$verifier_sha" "$plan" "$plan_sha" build @arguments
+}
+
+cd -- "$first_launch"
+prepare > "$prepared"
+prepare build > "$fixture/explicit.grease"
+cmp -- "$prepared" "$fixture/explicit.grease"
+for target in -j -f -C 'CC=other' unapproved {
+    try { prepare "$target" } > "$fixture/refused.stdout" 2> "$fixture/refused.stderr"
+    if (_error.code !== 2) { exit 1 }
+    test ! -s "$fixture/refused.stdout"
+    grep -Fq 'target' "$fixture/refused.stderr"
+}
+try { prepare build unapproved } > "$fixture/refused.stdout" 2> "$fixture/refused.stderr"
+if (_error.code !== 2) { exit 1 }
+test ! -s "$fixture/refused.stdout"
+
+"$grease" "$prepared" "$fixture/first attempt"
+cd -- "$second_launch"
+env IKE_RECIPE_RUNNER=/bin/false IKE_RECEIPT=/dev/null "$grease" "$prepared" "$fixture/second 'attempt'"
+printf '%s\n' kitchen-ike-prepared > "$fixture/expected"
+for attempt in "$fixture/first attempt" "$fixture/second 'attempt'" {
+    cmp -- "$fixture/expected" "$attempt/result"
+    "$verifier" verify-plan "$attempt/ike.tsv" "sha256:$ikefile_sha" "$plan"
+}
+cmp -- "$fixture/first attempt/ike.tsv" "$fixture/second 'attempt'/ike.tsv"
+
+try { "$grease" "$prepared" "$fixture/first attempt" } > "$fixture/refused.stdout" 2> "$fixture/refused.stderr"
+if (_error.code !== 2) { exit 1 }
+grep -Fq 'already exists' "$fixture/refused.stderr"
+cmp -- "$fixture/expected" "$fixture/first attempt/result"
+
+cp -- "$plan" "$fixture/approved.plan"
+printf 'changed\n' >> "$plan"
+try { "$grease" "$prepared" "$fixture/changed plan attempt" } > "$fixture/refused.stdout" 2> "$fixture/refused.stderr"
+if (_error.code !== 2) { exit 1 }
+test ! -e "$fixture/changed plan attempt"
+grep -Fq 'plan digest mismatch' "$fixture/refused.stderr"
+mv -- "$fixture/approved.plan" "$plan"
+
+printf '\n# changed\n' >> "$source/.gitattributes"
+try { "$grease" "$prepared" "$fixture/changed source attempt" } > "$fixture/refused.stdout" 2> "$fixture/refused.stderr"
+if (_error.code !== 2) { exit 1 }
+test ! -e "$fixture/changed source attempt"
+grep -Fq 'tracked source changed' "$fixture/refused.stderr"
+git -C "$source" restore -- .gitattributes
+
+# Git considers CRLF-normalized bytes clean. A new caller hash must not make
+# those different working bytes count as the committed Ikefile.
+sed 's/$/\r/' "$source/Ikefile" > "$fixture/normalized Ikefile"
+mv -- "$fixture/normalized Ikefile" "$source/Ikefile"
+test "$(git -C "$source" hash-object --path=Ikefile Ikefile)" = "$(git -C "$source" rev-parse HEAD:Ikefile)"
+var approved_ikefile_sha = ikefile_sha
+setvar ikefile_sha = "$(hash "$source/Ikefile")"
+try { prepare } > "$fixture/refused.stdout" 2> "$fixture/refused.stderr"
+if (_error.code !== 2) { exit 1 }
+test ! -s "$fixture/refused.stdout"
+grep -Fq 'Ikefile raw bytes differ from commit' "$fixture/refused.stderr"
+setvar ikefile_sha = approved_ikefile_sha
+git -C "$source" restore -- Ikefile
+
+git -C "$source" update-index --assume-unchanged Ikefile
+try { "$grease" "$prepared" "$fixture/hidden Ikefile attempt" } > "$fixture/refused.stdout" 2> "$fixture/refused.stderr"
+if (_error.code !== 2) { exit 1 }
+test ! -e "$fixture/hidden Ikefile attempt"
+grep -Fq 'index hides tracked source' "$fixture/refused.stderr"
+git -C "$source" update-index --no-assume-unchanged Ikefile
+
+git config -f "$fixture/included Git config" filter.fixture.clean false
+git -C "$source" config include.path "$fixture/included Git config"
+try { "$grease" "$prepared" "$fixture/filter attempt" } > "$fixture/refused.stdout" 2> "$fixture/refused.stderr"
+if (_error.code !== 2) { exit 1 }
+test ! -e "$fixture/filter attempt"
+grep -Fq 'checkout configures Git content filters' "$fixture/refused.stderr"
+git -C "$source" config --unset include.path
+
+git -C "$source" update-index --add --cacheinfo "160000,$commit,fixture-companion"
+try { "$grease" "$prepared" "$fixture/submodule attempt" } > "$fixture/refused.stdout" 2> "$fixture/refused.stderr"
+if (_error.code !== 2) { exit 1 }
+test ! -e "$fixture/submodule attempt"
+grep -Fq 'checkout requires separate submodule closure verification' "$fixture/refused.stderr"
+git -C "$source" update-index --force-remove -- fixture-companion
+
+# Real Ike treats an existing target as fresh when the graph names no dependencies.
+touch -t 203801010000 "$source/build"
+try { "$grease" "$prepared" "$fixture/zero recipes" } > "$fixture/refused.stdout" 2> "$fixture/refused.stderr"
+if (_error.code === 0) { exit 1 }
+test ! -e "$fixture/zero recipes/result"
+grep -Fxq 'final_result	PASS' "$fixture/zero recipes/ike.tsv"
+grep -Fq 'required recipe' "$fixture/refused.stderr"
+
+# The attempt retains the actual failed build and recipe exits for diagnosis.
+printf '%s\n' 'failure depends on' '    exit 7' >> "$source/Ikefile"
+git -C "$source" add -- Ikefile
+git -C "$source" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm 'Failing Ike recipe'
+var failed_source = "$(git -C "$source" rev-parse HEAD)"
+var failed_plan = "$fixture/failure.plan"
+printf 'schema\tike-fresh-plan-v1\nselected_target_hex\t%s\nrecipe_runner_mode\texternal-source-file\nrecipe_runner_identity_hex\t%s\n' \
+    "$(hex failure)" "$(hex "$grease")" > "$failed_plan"
+printf 'rule\t0\t%s\nrecipe\t1\t%s\t%s\t0\n' "$(hex failure)" "$(hex failure)" "$(hex 'exit 7')" >> "$failed_plan"
+var failed_program = "$fixture/failure.grease"
+"$grease" "$kitchen/tasks/ike-build/prepare.grease" "$source" "$failed_source" \
+    "$ike" "$ike_sha" "$grease" "$grease_sha" "$(hash "$source/Ikefile")" \
+    "$verifier" "$verifier_sha" "$failed_plan" "$(hash "$failed_plan")" failure > "$failed_program"
+try { "$grease" "$failed_program" "$fixture/failed recipe" } > "$fixture/refused.stdout" 2> "$fixture/refused.stderr"
+if (_error.code !== 1) { exit 1 }
+grep -Fxq '1' "$fixture/failed recipe/ike.exit"
+grep -Fxq "$(printf 'recipe\t1\t%s\t%s\t7' "$(hex failure)" "$(hex 'exit 7')")" "$fixture/failed recipe/ike.tsv"
+grep -Fxq "$(printf 'final_result\tFAIL')" "$fixture/failed recipe/ike.tsv"
+
+echo 'PASS shared Ike preparation: real runs, exact bytes, independent receipt and refusal controls'
