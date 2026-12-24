@@ -26,12 +26,12 @@ jobs:
       - name: Run the existing independent native transfer fixture
         id: fixture
         continue-on-error: true
-        uses: isomorphisms/ai-ci/transfer-handoff@76983db8e89eba874189baccad90c4aaca5cf6fd
+        uses: isomorphisms/ai-ci/transfer-handoff@87efb730cbd6970b111b486715f0c7b069a50f56
         with:
           catfood_ref: f6a5700e9df33a8f1f31b6029bd691d2c7a6d11f
           kitchen_ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fp_ref: 146408ab64fe52c62edaa414126cae5ec952b3ca
-          aici_ref: 76983db8e89eba874189baccad90c4aaca5cf6fd
+          fp_ref: 7152333fbae58da8f17eb9768babf23616257aae
+          aici_ref: 87efb730cbd6970b111b486715f0c7b069a50f56
       - name: Observe the actual transfer stages
         shell: sh
         env:
