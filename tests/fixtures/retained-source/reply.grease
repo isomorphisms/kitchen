@@ -1,0 +1,7 @@
+#!/usr/bin/env -S ${TEST_GREASE}
+# Inject the response at the public command boundary only. Leave IB verification real.
+if ($4 === 'retain-source') {
+  cat -- $[ENV.TEST_REPLY]
+  exit $[ENV.TEST_EXIT]
+}
+exec $[ENV.TEST_GREASE] @ARGV
