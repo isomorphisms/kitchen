@@ -1,0 +1,16 @@
+diff --git a/bin/ib b/bin/ib
+index 943df6c..07542c5 100755
+--- a/bin/ib
++++ b/bin/ib
+@@ -54,6 +54,11 @@ case "$command" in
+     ;;
+ 
+   search)
++    if test ! -f "$IB_HOME/visited"; then
++      touch "$IB_HOME/visited"
++      printf 'TEST CONTROL first search unavailable, exit 17\n' >&2
++      exit 17
++    fi
+     test "$#" -eq 1 || usage
+     ib_search_exact_text "$1"
+     ;;
