@@ -6,7 +6,12 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' 0
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
-engine=$root/tasks/source-handoff/2.sh
+case ${1-2} in
+    2) selected_engine=$root/tasks/source-handoff/2.sh ;;
+    4) selected_engine=$root/tasks/source-handoff/4-host.sh ;;
+    *) exit 2 ;;
+esac
+engine=$selected_engine
 repo="$work/checkout with spaces and ' quote"
 remote=$work/published.git
 contract=$work/contract.tsv
@@ -209,8 +214,8 @@ execute
 grep -F 'stage=engine ' "$work/error" >/dev/null
 passed 'engine changes after emission are rejected'
 
-# Resource and completeness cases for the maintained version 2 adapter.
-engine=$root/tasks/source-handoff/2.sh
+# Resource and completeness cases for either adapter.
+engine=$selected_engine
 repo=$saved_repo
 scope=baseline
 printf '%s\n' '#!/bin/sh' 'printf "selected test: ok\n"' > "$repo/tests/check.sh"

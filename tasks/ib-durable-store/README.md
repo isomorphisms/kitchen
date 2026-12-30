@@ -63,3 +63,13 @@ the baseline marker in an immutable Kitchen attempt. AICI independently
 requires the selected stages to pass. The archived attempt preserves the
 engine's observed child exit even though the served command keeps its parent
 shell alive. Artifact upload remains a separate workflow step.
+
+The hosted version 4 observer uses `../source-handoff/4-host.sh`, a numbered
+successor with the same checks and emitted conditional as version 2. The
+original adapter remains in place for other callers. The hosted engine
+creates `child-start.tsv` before dispatch and publishes `child-outcome.tsv`
+after waiting for the child. Its fields are attempt, exit and marker result.
+Only a zero exit triggers a marker check. The two child streams are retained
+separately. `execution.log` lists digests of the available records and logs.
+On interruption a start without an outcome remains indeterminate. Retrying
+requires a new attempt number. See the [version 3 failure](3%20child%20status%20merged%20into%20stderr.md).
