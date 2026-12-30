@@ -1,6 +1,15 @@
-# Current continuation — November 15, 2026
+# Current native report checker
 
-The current delivered-native checker is `12.grease`, invoked through its `run` mode and Ike. It consumes the authenticated current ICK archive and original producer receipts, qualifies its literal C dialect on the consuming host, and executes the maintained 46-case Idriç/C ABI program. The actual run passed native mutation, missing-library, recovery and Unicode relocation controls. This is Linux generated-program/FFI evidence; compiled-byte reproducibility and complete desktop acceptance remain separate.
+`pipeline-current.grease` selects [13.grease](13.grease). Supply that
+same recipe to Flexible Pipes as the Kitchen task. The current checker
+requires all 46 independent cases in each of the three reports before
+comparing their bytes. [The regression](12-duplicate-case.md) covers the
+miss in recipe 12. A report replay checks saved output only. The native
+evidence below remains specific to its original recipe.
+
+# November 15, 2026
+
+The delivered-native checker was `12.grease`, invoked through its `run` mode and Ike. It consumes the authenticated current ICK archive and original producer receipts, qualifies its literal C dialect on the consuming host, and executes the maintained 46-case Idriç/C ABI program. The actual run passed native mutation, missing-library, recovery and Unicode relocation controls. This is Linux generated-program/FFI evidence; compiled-byte reproducibility and complete desktop acceptance remain separate.
 
 `10` and `11` preserve earlier delivery assumptions and the observed package-metadata failure. `12-attempt.md` records the exact successful and failing controls. All original recipes remain intact below. The FP native-foundation registration now accepts explicit material and receipt identities and calls the selected native checker directly; `pipeline.grease` is the historical first-wave adapter.
 
