@@ -8,7 +8,7 @@ on:
       - ".github/workflows/movie-from-stills.yml"
   push:
     branches:
-      - main
+      - kitchen
     paths:
       - "tasks/movie-from-stills/**"
       - "tests/movie-from-stills.sh"

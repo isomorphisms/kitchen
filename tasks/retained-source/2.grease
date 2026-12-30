@@ -1,0 +1,71 @@
+#!/usr/bin/env grease
+# Linux host preparation. The one stdout record is published only after readback.
+umask 077
+proc fail(message) {
+  printf '\033[31mFAIL\033[0m %s\n' $message >&2
+  exit 2
+}
+
+if (len(ARGV) !== 4) { fail 'usage: 2.grease VERIFIED_GREASE IB_CHECKOUT SOURCE_BYTES SOURCE_TSV' }
+var runner = $1
+var checkout = $2
+var source = $3
+var manifest = $4
+var home = get(ENV, 'IB_HOME', '')
+var approved = get(ENV, 'KITCHEN_GREASE_SHA256', '')
+for path in $runner $checkout $source $manifest $home {
+  if (not path.startsWith('/')) { fail 'Grease, IB, source, TSV and IB_HOME must be absolute' }
+}
+var physical = $(realpath -m -- $home)
+if (physical !== home or home === '/') { fail 'select a physical, absolute IB_HOME directory' }
+if test ! -x $runner { fail 'Grease is unavailable' }
+var digest = $(sha256sum < $runner | cut -d ' ' -f 1)
+if (digest !== approved) { fail 'Grease runtime digest mismatch' }
+
+var pin = '87bd61ab23b390b7228424e53f98cccea553d7af'
+var top = $(git -C $checkout rev-parse --show-toplevel)
+var physical_checkout = $(realpath -- $checkout)
+if (top !== physical_checkout) { fail 'select the IB checkout root' }
+var revision = $(git -C $checkout rev-parse --verify HEAD)
+if (revision !== pin) { fail 'IB revision mismatch' }
+var changed = $(git -C $checkout status --porcelain --untracked-files=no)
+if (changed !== '') { fail 'tracked IB files changed' }
+# Check the actual files too. Git status can omit an assume-unchanged path.
+for name in bin/ib bin/retain-source.grease bin/ib-source.grease lib/ib/pensieve.grease {
+  var file = "$checkout/$name"
+  if test -L $file { fail "linked IB file $name" }
+  if test ! -f $file { fail "missing IB file $name" }
+  var expected = $(git -C $checkout rev-parse "$pin:$name")
+  var actual = $(git -C $checkout hash-object --no-filters -- $file)
+  if (actual !== expected) { fail "changed IB file $name" }
+}
+
+var directory = $(dirname -- $0)
+var child = $(realpath -- "$directory/ib-child.grease")
+if test ! -x $child { fail 'IB child adapter unavailable' }
+var work = $(mktemp -d)
+trap --add EXIT { rm -rf -- $work }
+printf '\033[36mRetain selected source\033[0m\nib_revision\t%s\n' $revision >&2
+try {
+  env KITCHEN_GREASE=$runner GREASE=$child $runner +O ysh:all "$checkout/bin/ib" \
+    retain-source $source $manifest > "$work/result"
+}
+if failed { fail 'IB intake failed' }
+
+# Command substitution strips trailing newlines. Compare the entire stream too.
+var identifier = $(head -c 64 "$work/result")
+printf '%s\n' $identifier > "$work/id"
+if ! cmp -s "$work/id" "$work/result" { fail 'expected exactly one source ID' }
+if ! grep -Exq '[0-9a-f]{64}' "$work/id" { fail 'expected exactly one source ID' }
+
+try {
+  env GREASE=$runner $runner +O ysh:all "$checkout/bin/ib-source.grease" verify $identifier > "$work/verified"
+}
+if failed { fail 'IB verification failed' }
+printf 'PASS retained source %s\n' $identifier > "$work/expected"
+if ! cmp -s "$work/expected" "$work/verified" { fail 'missing IB verification result' }
+var item = "$home/cauldron/sources/$identifier"
+if ! cmp -s -- $source "$item/raw" { fail 'stored source bytes differ' }
+if ! cmp -s -- $manifest "$item/provenance.tsv" { fail 'stored provenance differs' }
+cat "$work/id"
+printf '\033[32mPASS\033[0m retained bytes and provenance verified\n' >&2
