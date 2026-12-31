@@ -26,3 +26,15 @@ SHA-256, exact producer receipts and bounds must remain available. Source
 qualification, host fixtures, loopback capture, Android packaging and physical
 behavior are separate evidence categories. A source preflight cannot certify
 the inactive production FP controller or an absent visible-sink receipt.
+
+## Preparation regression for issue #95
+
+On a Linux x86-64 build host, verify all four source roots against the supplied
+commit IDs before Ike or any recipe starts. Both index and worktree must match,
+even when a staged edit was restored only on disk. Reject undeclared compiler,
+make, workflow, TypeScript and verifier inputs including ignored paths. Start
+with fresh output locations. Leave the separately provisioned npm dependencies
+and the compiled Ike binary in place. Verify the actual driver, recipe, compiler,
+Ike source and independent oracle paths. A preparation-only test must leave the
+evidence directory empty and cannot report qualification. Preserve the version
+three recipe graph and its original driver for reproduction.

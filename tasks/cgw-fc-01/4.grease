@@ -1,0 +1,91 @@
+#!/usr/bin/env grease
+set -o errexit -o nounset -o pipefail
+if (int($#) !== 12 and int($#) !== 13) { echo 'requires EXPORTER HEAD AICI HEAD KITCHEN HEAD IKE HEAD ICK GREASE EVIDENCE SOURCE_ID [--check-inputs]' >&2; exit 2 }
+var repo = $1
+var repo_head = $2
+var aici_root = $3
+var aici_head = $4
+var kitchen_root = $5
+var kitchen_head = $6
+var ike_root = $7
+var ike_head = $8
+var compiler = $9
+var grease = ${10}
+var evidence = ${11}
+var source_id = ${12}
+test "$repo_head" = "$source_id"
+test "$(uname -s)" = Linux
+test "$(uname -m)" = x86_64
+test "$repo" = "$(realpath -- "$repo")"
+test "$aici_root" = "$(realpath -- "$aici_root")"
+test "$kitchen_root" = "$(realpath -- "$kitchen_root")"
+test "$ike_root" = "$(realpath -- "$ike_root")"
+test "$evidence" = "$(realpath -- "$evidence")"
+test "$(stat -c %a -- "$evidence")" = 700
+test ! -e "$evidence/ike.tsv"
+# Compare both layers to the pin. A clean worktree against a modified index
+# is insufficient, as is a clean working copy hiding a staged change.
+check_source() {
+  test "$1" = "$(git -C "$1" rev-parse --show-toplevel)"
+  test "$2" = "$(git -C "$1" rev-parse HEAD)"
+  # A sparse or assume-unchanged entry can conceal an edit from diff.
+  test -z "$(git -C "$1" ls-files -v | sed -n '/^H /!p')"
+  git -C "$1" diff --quiet --cached --no-ext-diff --ignore-submodules=none "$2" --
+  git -C "$1" diff --quiet --no-ext-diff --ignore-submodules=none "$2" --
+}
+check_source "$repo" "$repo_head"
+check_source "$aici_root" "$aici_head"
+check_source "$kitchen_root" "$kitchen_head"
+check_source "$ike_root" "$ike_head"
+# No --exclude-standard. An ignored header or GNUmakefile is still input.
+# Only the registered dependency install and prebuilt Ike are provisioned.
+var extra_exporter = "$(git -C "$repo" ls-files --others -- . ':(exclude,top)node_modules/**')"
+var extra_aici = "$(git -C "$aici_root" ls-files --others)"
+var extra_kitchen = "$(git -C "$kitchen_root" ls-files --others)"
+var extra_ike = "$(git -C "$ike_root" ls-files --others -- . ':(exclude,top)ike')"
+test -z "$extra_exporter$extra_aici$extra_kitchen$extra_ike"
+
+var task = "$kitchen_root/tasks/cgw-fc-01/3"
+test "$(realpath -e -- "$0")" = "$kitchen_root/tasks/cgw-fc-01/4.grease"
+for path in "$repo/native/Makefile" "$repo/native/cgw_capture.c" "$repo/native/cgw_json.c" \
+    "$repo/.github/workflows/check.yml" "$repo/package.json" "$repo/package-lock.json" \
+    "$aici_root/src/aici.c" "$aici_root/native-capture/check.c" \
+    "$aici_root/contracts/build-toolchain-v0.contract.tsv" \
+    "$aici_root/native-capture/fixtures/skipped-trigger.yml" "$task/Ikefile" \
+    "$ike_root/ike.c" "$ike_root/ike" "$compiler" "$grease"; do
+  test -f "$path"
+  test "$(realpath -e -- "$path")" = "$path"
+done
+test -x "$compiler"
+test -x "$grease"
+test -x "$ike_root/ike"
+test "$(realpath -e -- "$repo/node_modules")" = "$repo/node_modules"
+for tool in tsc vitest; do
+  test -x "$repo/node_modules/.bin/$tool"
+  case "$(realpath -e --relative-to="$repo/node_modules" -- "$repo/node_modules/.bin/$tool")" in
+    ..|../*) exit 1 ;;
+  esac
+done
+# Make reuses targets by timestamp. Require a fresh location and never
+# remove a caller's output, even when it is ignored by Git.
+test ! -e "$repo/native/build"
+test ! -L "$repo/native/build"
+test -z "$(ls -A -- "$evidence")"
+test "$(sha256sum "$compiler" | cut -d ' ' -f 1)" = 45805e3295f2709737fcc87985a8a2341aa8663ff8e4e398d2a9d78dc1283e10
+if (int($#) === 13) {
+  test "${13}" = --check-inputs
+  echo INPUTS_CHECKED
+  exit 0
+}
+test "$(sha256sum "$grease" | cut -d ' ' -f 1)" = 7e31cd05b7a9d8fb2a4a9e003a7f3fcb0159138506d17f0fb28da8cbe22aa85c
+var identity = "$(sha256sum "$task/Ikefile" | cut -d ' ' -f 1)"
+setglobal ENV.CGW_EXPORTER_ROOT = repo
+setglobal ENV.CGW_AICI_ROOT = aici_root
+setglobal ENV.CGW_ICK = compiler
+setglobal ENV.CGW_EVIDENCE = evidence
+setglobal ENV.CGW_SOURCE_ID = source_id
+setglobal ENV.CGW_FLAGS = "-std=c11 -O2 -Wall -Wextra -Werror -pedantic -fno-link-libatomic -DCGW_CAPTURE_SOURCE_IDENTITY=\\\"$source_id\\\""
+cd -- "$task"
+env IKE_RECIPE_RUNNER="$grease" IKE_RECEIPT="$evidence/ike.tsv" IKE_IKEFILE_IDENTITY="sha256:$identity" "$ike_root/ike" capture
+sha256sum "$repo/native/cgw_capture.c" "$repo/native/cgw_json.c" "$aici_root/native-capture/check.c" "$compiler" "$grease" "$ike_root/ike" "$task/Ikefile" "$evidence/independent-check"
+printf 'PASS\tpinned-source-Kitchen-Ike-fixture-procedure\nAndroid\tNOT_RUN\nphysical_A1_C67\tNOT_RUN\nproduction_controller\tNOT_ACCEPTED\nvisible_delivery_receipt\tNOT_ACCEPTED\n'

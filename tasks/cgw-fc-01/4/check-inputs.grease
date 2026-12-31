@@ -1,0 +1,89 @@
+#!/usr/bin/env grease
+set -o errexit -o nounset -o pipefail
+if (int($#) !== 2) { echo 'requires GREASE ICK' >&2; exit 2 }
+var runtime = $1
+var compiler = $2
+var scratch = "$(mktemp -d)"
+trap --add EXIT { rm -rf -- "$scratch" }
+var exporter = "$scratch/a project"
+var verifier = "$scratch/ai-ci"
+var kitchen = "$scratch/Kitchen"
+var ike = "$scratch/Ike"
+var output = "$scratch/evidence"
+var task = "$kitchen/tasks/cgw-fc-01"
+var original = "$(realpath -- "$(dirname -- "$0")/..")"
+mkdir -m 700 "$output"
+mkdir -p "$exporter/native" "$exporter/.github/workflows" "$verifier/src" \
+  "$verifier/native-capture/fixtures" "$verifier/contracts" "$task/3" "$ike"
+cp "$original/4.grease" "$task/"
+cp "$original/3/Ikefile" "$task/3/"
+ln -s 4.grease "$task/3.grease"
+for path in "$exporter/native/cgw_capture.c" "$exporter/native/cgw_json.c" \
+    "$exporter/native/Makefile" "$exporter/.github/workflows/check.yml" \
+    "$exporter/package.json" "$exporter/package-lock.json" \
+    "$verifier/src/aici.c" "$verifier/native-capture/check.c" \
+    "$verifier/native-capture/fixtures/skipped-trigger.yml" \
+    "$verifier/contracts/build-toolchain-v0.contract.tsv" "$ike/ike.c"; do
+  printf 'fixture\n' > "$path"
+done
+for root in "$exporter" "$verifier" "$kitchen" "$ike"; do
+  git -C "$root" init -q
+  printf '*.ignored\n*.h\nnode_modules/\nike\nnative/build/\n' > "$root/.gitignore"
+  git -C "$root" add -f .
+  git -C "$root" -c user.name='Fixture' -c user.email=fixture@example.invalid commit -qm initial
+done
+# Stand-ins for pre-provisioned outputs. Execution would fail this fixture.
+mkdir -p "$exporter/node_modules/.bin"
+for tool in "$exporter/node_modules/.bin/tsc" "$exporter/node_modules/.bin/vitest" "$ike/ike"; do
+  printf 'not a runnable program\n' > "$tool"
+  chmod 700 "$tool"
+done
+var exported = "$(git -C "$exporter" rev-parse HEAD)"
+var verified = "$(git -C "$verifier" rev-parse HEAD)"
+var prepared = "$(git -C "$kitchen" rev-parse HEAD)"
+var compiled = "$(git -C "$ike" rev-parse HEAD)"
+probe() {
+  "$runtime" "$task/3.grease" "$exporter" "$exported" "$verifier" "$verified" \
+    "$kitchen" "$prepared" "$ike" "$compiled" "$compiler" "$runtime" \
+    "$output" "$exported" --check-inputs
+}
+clean_case() {
+  probe > "$scratch/log"
+  grep -Fx 'INPUTS_CHECKED' "$scratch/log"
+  test -z "$(ls -A "$output")"
+}
+reject_case() {
+  try { probe > "$scratch/log" 2>&1 }
+  if (_error.code === 0) { echo "accepted $1" >&2; exit 1 }
+  test ! -s "$scratch/log" || cat "$scratch/log"
+  test -z "$(ls -A "$output")"
+  printf 'rejected %s\n' "$1"
+}
+clean_case
+for file in "$exporter/native/cgw_capture.c" "$verifier/native-capture/check.c" "$task/3/Ikefile" "$ike/ike.c"; do
+  var folder = "$(dirname -- "$file")"
+  var name = "$(basename -- "$file")"
+  printf 'extra\n' >> "$file"
+  reject_case "unstaged $name"
+  git -C "$folder" add -- "$name"
+  reject_case "staged $name"
+  git -C "$folder" restore --source=HEAD --worktree -- "$name"
+  reject_case "index only $name"
+  git -C "$folder" restore --staged -- "$name"
+done
+git -C "$verifier" update-index --assume-unchanged native-capture/check.c
+printf 'extra\n' >> "$verifier/native-capture/check.c"
+reject_case assume-unchanged
+git -C "$verifier" update-index --no-assume-unchanged native-capture/check.c
+git -C "$verifier" restore --worktree -- native-capture/check.c
+for extra in "$exporter/native/GNUmakefile" "$exporter/native/hidden.h" \
+    "$verifier/src/hidden.h" "$task/3/extra.ignored" "$ike/hidden.h"; do
+  printf 'extra\n' > "$extra"
+  reject_case "$extra"
+  rm -- "$extra"
+done
+mkdir "$exporter/native/build"
+touch "$exporter/native/build/test_cgw_capture"
+reject_case stale-output
+rm -r -- "$exporter/native/build"
+clean_case
