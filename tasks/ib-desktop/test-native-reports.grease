@@ -1,0 +1,83 @@
+#!/usr/bin/env grease
+# Run under the same verified Grease as the recipe. Keep failures in a fresh root.
+if (int($#) !== 2) {
+  echo 'requires ABS_GREASE ABS_UNUSED_TEST_ROOT' >&2
+  exit 2
+}
+var grease = $1
+var root = $2
+var script = "$(realpath -- "$0")"
+var task = "$(dirname -- "$script")"
+var fixture = "$task/fixtures/native-passes.txt"
+if (not root.startsWith('/') or not grease.startsWith('/')) {
+  exit 2
+}
+test -x "$grease"
+mkdir -- "$root"
+var reports = "$root/it's 東京"
+mkdir -- "$reports"
+cd /
+var receipt = "$(sha256sum < "$fixture")"
+test "$[receipt.split(' ')[0]]" = 10816ab5a8c6116244e856a2bf101eaed2f933a9062c0751957f5b0bda90a7ec
+
+proc install_reports (source) {
+  for label in clean recovery relocated {
+    cp -- "$source" "$reports/$label.txt"
+  }
+}
+proc accepted () {
+  "$grease" "$task/13.grease" reports-only "$reports" > "$root/accepted"
+  grep -Fx 'native-reports-only=PASS' "$root/accepted"
+  test ! -e "$reports/evidence.tsv"
+}
+proc rejected (reason) {
+  if "$grease" "$task/13.grease" reports-only "$reports" > "$root/output" 2> "$root/error" {
+    echo "accepted invalid report, expected $reason" >&2
+    exit 1
+  }
+  grep -F "$reason" "$root/error"
+  test ! -s "$root/output"
+  test ! -e "$reports/evidence.tsv"
+}
+
+install_reports "$fixture"
+accepted
+sed 's/^embedded-nul-refused=/native-mixed-bytes=/' "$fixture" > "$root/duplicate"
+install_reports "$root/duplicate"
+# This substitution survives all four report checks in recipe 12.
+test "$(wc -l < "$reports/clean.txt")" = 46
+test "$(grep -c '=True$' "$reports/clean.txt")" = 46
+cmp "$reports/clean.txt" "$reports/recovery.txt"
+cmp "$reports/clean.txt" "$reports/relocated.txt"
+rejected 'duplicate case'
+for run in clean recovery relocated {
+  install_reports "$fixture"
+  cp -- "$root/duplicate" "$reports/$run.txt"
+  rejected "duplicate case in $run"
+}
+sed 's/^embedded-nul-refused=/unknown-case=/' "$fixture" > "$root/unknown"
+install_reports "$root/unknown"
+rejected 'unexpected case'
+sed '$d' "$fixture" > "$root/missing"
+install_reports "$root/missing"
+rejected 'line count'
+cat "$fixture" "$fixture" > "$root/extra"
+install_reports "$root/extra"
+rejected 'line count'
+head -c -1 "$fixture" > "$root/truncated"
+install_reports "$root/truncated"
+rejected 'line count'
+sed '1s/=True/=False/' "$fixture" > "$root/false"
+install_reports "$root/false"
+rejected 'invalid verdict'
+sed '1s/=True/=True=True/' "$fixture" > "$root/malformed"
+install_reports "$root/malformed"
+rejected 'invalid verdict'
+tac "$fixture" > "$root/reversed"
+install_reports "$root/reversed"
+accepted
+cp -- "$fixture" "$reports/recovery.txt"
+rejected 'differ'
+install_reports "$fixture"
+accepted
+echo 'IB native report fixtures passed'
