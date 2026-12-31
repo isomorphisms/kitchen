@@ -4,7 +4,7 @@ Read `requirements.md`, the incident at
 `../../incidents/2026-10-04-ib-unmaterialized-handoff.md`, and Cat Food's
 `docs/help/ib.md` before serving a command. `baseline.lock` pins the source and
 two blobs that the user actually tested. Version `2.sh` is historical evidence.
-New handoffs use `handoff.tsv` with the shared `../source-handoff/1.sh` gate.
+New handoffs use `handoff.tsv` with the shared `../source-handoff/2.sh` gate.
 Read its requirements and README before emission; request the exact scope
 `ordinary-file-baseline`. Any E2 scope must be refused.
 
@@ -56,3 +56,20 @@ The dedicated workflow checks the exact PR head without a path filter. Local
 host fixture success is not new physical-phone evidence. Cat Food preserves the
 original user's baseline observation separately; neither repository may convert
 it into acceptance of this new wrapper or E2.
+
+The `ordinary-file-baseline` workflow job additionally executes the pinned IB
+source in a fresh hosted checkout. It records materialization, execution and
+the baseline marker in an immutable Kitchen attempt. AICI independently
+requires the selected stages to pass. The archived attempt preserves the
+engine's observed child exit even though the served command keeps its parent
+shell alive. Artifact upload remains a separate workflow step.
+
+The hosted version 4 observer uses `../source-handoff/4-host.sh`, a numbered
+successor with the same checks and emitted conditional as version 2. The
+original adapter remains in place for other callers. The hosted engine
+creates `child-start.tsv` before dispatch and publishes `child-outcome.tsv`
+after waiting for the child. Its fields are attempt, exit and marker result.
+Only a zero exit triggers a marker check. The two child streams are retained
+separately. `execution.log` lists digests of the available records and logs.
+On interruption a start without an outcome remains indeterminate. Retrying
+requires a new attempt number. See the [version 3 failure](3%20child%20status%20merged%20into%20stderr.md).

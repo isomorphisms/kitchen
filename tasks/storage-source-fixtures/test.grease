@@ -1,0 +1,57 @@
+#!/usr/bin/env grease
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+runner=${GREASE:?verified Grease runtime required}
+source=${STORAGE_IB_ROOT:?explicit IB source required}
+revision=${STORAGE_IB_REVISION:?exact committed IB revision required}
+temporary=$(mktemp -d)
+trap 'rm -rf -- "$temporary"' EXIT HUP INT TERM
+git clone --quiet --no-hardlinks "$source" "$temporary/ib"
+git -C "$temporary/ib" remote set-url origin https://github.com/isomorphisms/ib.git
+test "$(git -C "$temporary/ib" rev-parse HEAD)" = "$revision"
+export STORAGE_IB_ROOT=$temporary/ib
+# Two independent invocations from an unrelated working directory.
+cd /
+STORAGE_RECEIPT_DIR=$temporary/first "$runner" "$root/2.grease"
+STORAGE_RECEIPT_DIR=$temporary/second "$runner" "$root/2.grease"
+cmp "$temporary/first/stdout.txt" "$temporary/second/stdout.txt"
+if STORAGE_RECEIPT_DIR=$temporary/first "$runner" "$root/2.grease" 2> "$temporary/error"; then exit 1; fi
+grep -F 'already exists' "$temporary/error" >/dev/null
+printf '\n# dirty implementation\n' >> "$temporary/ib/bin/ib-source.grease"
+if STORAGE_RECEIPT_DIR=$temporary/dirty "$runner" "$root/2.grease" 2> "$temporary/error"; then exit 1; fi
+grep -F 'bytes differ' "$temporary/error" >/dev/null
+test ! -e "$temporary/dirty"
+git -C "$temporary/ib" restore -- bin/ib-source.grease
+sed -i '2i echo unexpected-launch >> "$LAUNCH_OBSERVER"' "$temporary/ib/bin/ib"
+export LAUNCH_OBSERVER=$temporary/observer
+if STORAGE_RECEIPT_DIR=$temporary/launcher "$runner" "$root/2.grease" 2> "$temporary/error"; then exit 1; fi
+grep -F 'bytes differ' "$temporary/error" >/dev/null
+test ! -e "$temporary/launcher" && test ! -e "$LAUNCH_OBSERVER" || exit 1
+git -C "$temporary/ib" restore -- bin/ib
+mv "$temporary/ib/bin/ib" "$temporary/identical"
+ln -s "$temporary/identical" "$temporary/ib/bin/ib"
+if STORAGE_RECEIPT_DIR=$temporary/linked "$runner" "$root/2.grease" 2> "$temporary/error"; then exit 1; fi
+grep -F 'regular file' "$temporary/error" >/dev/null
+test ! -e "$temporary/linked"
+# Committed controls distinguish a failing search, an extra private hit and
+# a replay-only error from ordinary uncommitted edits.
+for cause in failure private rebuilt; do
+ git -C "$temporary/ib" restore --source="$revision" --staged --worktree -- bin/ib lib/ib/pensieve.grease
+ case $cause in
+   failure) sed -i '/^  search)/a\    if test "$1" = "kitchen lookup"; then exit 9; fi' "$temporary/ib/bin/ib" ;;
+   private) sed -i '/^  search)/a\    if test "$1" = "kitchen lookup"; then echo private; fi' "$temporary/ib/bin/ib" ;;
+   rebuilt) sed -i '/^  search)/a\    if test "$1" = "kitchen lookup"; then if test -e "$IB_HOME/seen"; then echo extra; fi; if test -d "$IB_HOME/pensieve/sources/ordinary"; then touch "$IB_HOME/seen"; fi; fi' "$temporary/ib/bin/ib" ;;
+ esac
+ git -C "$temporary/ib" -c user.name=Fixture -c user.email=synthetic@example.invalid commit -aqm "negative control $cause"
+ changed=$(git -C "$temporary/ib" rev-parse HEAD)
+ if STORAGE_IB_REVISION=$changed STORAGE_RECEIPT_DIR=$temporary/$cause "$runner" "$root/2.grease" 2> "$temporary/error"; then exit 1; fi
+ test ! -f "$temporary/$cause/receipt.tsv"
+ cat "$temporary/error" >&2
+ case $cause in
+  failure) grep -F 'private search status' "$temporary/error" >/dev/null ;;
+  private) grep -F 'private source visible' "$temporary/error" >/dev/null ;;
+  rebuilt) grep -F 'private source visible' "$temporary/error" >/dev/null ;;
+ esac
+ git -C "$temporary/ib" restore --source="$revision" --staged --worktree -- bin/ib lib/ib/pensieve.grease
+done
+printf 'PASS Kitchen storage preparation, repeatability, arbitrary cwd and dirty-source refusal\n'

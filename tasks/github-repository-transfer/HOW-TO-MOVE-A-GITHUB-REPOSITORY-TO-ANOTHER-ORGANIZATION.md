@@ -17,7 +17,7 @@ grease move-github-repository-switch-from-isomorphisms-to-isomorphismes.ysh
 
 The four required values are source owner, repository name, destination organization, and expected authenticated GitHub login. The producer binds them into the generated program, which runs without a Kitchen checkout.
 
-For normal automation, prefer [Flexible Pipes](https://github.com/isomorphisms/flexible-pipes/blob/main/docs/how-to-move-the-users-github-repository-to-a-different-organization.md). It calls this generator itself rather than asking the user to hand-assemble a command.
+For normal automation, prefer [Flexible Pipes](https://github.com/isomorphisms/flexible-pipes/blob/flexible-pipes/docs/how-to-move-the-users-github-repository-to-a-different-organization.md). It calls this generator itself rather than asking the user to hand-assemble a command.
 
 The program preserves GitHub's numeric repository ID; checks authentication, canonical source, administrator permissions, destination organization/membership, collisions, API errors, and final canonical identity. If the old URL already redirects to the destination with the same repository ID, it returns `action=already_transferred` **without another POST**. A transfer POST is requested at most once. A successful HTTP return without identity verification is **not** success.
 
