@@ -1,0 +1,54 @@
+name: Retained source readback
+on:
+  pull_request:
+    paths:
+      - tasks/retained-source/**
+      - tests/retained-source.grease
+      - tests/fixtures/retained-source/**
+      - .github/workflows/retained-source.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  retain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: isomorphisms/ib
+          ref: 87bd61ab23b390b7228424e53f98cccea553d7af
+          path: .tools/ib
+          persist-credentials: false
+      # Use IB's reference Grease delivery for the inherited public launcher.
+      - id: ick
+        uses: isomorphisms/ai-ci/ick-host@32cb45b3a3a257aeb07881c75f3b846495cfb2c9
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: isomorphisms/catfood
+          ref: 609a9628d5a52860f956bf62e0914a0cd03292ae
+          path: .tools/catfood
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: dilapidated-shed/grease
+          ref: f19c94c6df18cddbdc1e81463e5bd689533e3c13
+          path: .tools/runtime/grease
+          submodules: true
+          persist-credentials: false
+      - name: Build Grease with Cat Food
+        env:
+          CATFOOD_ROOT: ${{ github.workspace }}/.tools/runtime
+          CATFOOD_JOBS: '2'
+          CC: ${{ steps.ick.outputs.compiler }} -fno-link-libatomic -std=gnu11
+        run: sh .tools/catfood/build-tools.sh
+      - name: Check the public command and read back the selected source
+        env:
+          GREASE: ${{ github.workspace }}/.tools/runtime/.build/grease/bin/grease
+        run: '"$GREASE" tests/retained-source.grease "$GREASE" "$GITHUB_WORKSPACE/.tools/ib"'

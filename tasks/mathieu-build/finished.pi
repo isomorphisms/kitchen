@@ -1,0 +1,73 @@
+"""Read the actual native payload after packaging. Signature verification precedes this step."""
+from builtins import ValueError
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import hashlib
+import sys
+import zipfile
+
+
+def check(apk ∈ str, abi ∈ str, staged ∈ bytes) → str:
+    member ∈ str ← "lib/" + abi + "/libmathieu.so"
+    with zipfile.ZipFile(apk, "r") as package:
+        names ∈ list[str] ← package.namelist()
+        libraries ∈ list[str] ← []
+        for name in names:
+            if name.startswith("lib/") and not name.endswith("/"):
+                libraries.append(name)
+        if libraries != [member]:
+            raise ValueError("unexpected native entries")
+        actual ∈ bytes ← package.read(member)
+    machine ∈ dict[str, int] ← {"armeabi-v7a":40, "arm64-v8a":183, "x86_64":62}
+    width ∈ int ← 1 if abi == "armeabi-v7a" else 2
+    minimum ∈ int ← 52 if width == 1 else 64
+    if len(actual) < minimum or actual[:4] != b"\x7fELF" or actual[4] != width or actual[5:7] != b"\x01\x01" or actual[16:18] != b"\x03\x00" or int(int.from_bytes(actual[18:20], "little")) != machine[abi]:
+        raise ValueError("wrong native target")
+    if actual != staged:
+        raise ValueError("different native bytes")
+    return str(hashlib.sha256(actual).hexdigest())
+
+
+def exercise(path ∈ str, abi ∈ str, staged ∈ bytes, packed ∈ bytes, extra ∈ bool, reason ∈ str) → None:
+    with zipfile.ZipFile(path, "w") as package:
+        package.writestr("lib/" + abi + "/libmathieu.so", packed)
+        if extra:
+            package.writestr("lib/" + abi + "/other.so", packed)
+    try:
+        digest ∈ str ← check(path, abi, staged)
+    except ValueError as problem:
+        if reason != "" and str(problem) == reason:
+            return
+        raise ValueError("unexpected rejection")
+    if reason != "" or digest != str(hashlib.sha256(staged).hexdigest()):
+        raise ValueError("native payload accepted incorrectly")
+
+
+def controls() → None:
+    with TemporaryDirectory() as work:
+        path ∈ str ← str(work) + "/sample.apk"
+        for abi in ["armeabi-v7a", "arm64-v8a", "x86_64"]:
+            header ∈ bytes ← b"\x02\x01\x01" + bytes(9) + b"\x03\x00\x3e\x00"
+            if abi == "armeabi-v7a":
+                header ← b"\x01\x01\x01" + bytes(9) + b"\x03\x00\x28\x00"
+            if abi == "arm64-v8a":
+                header ← b"\x02\x01\x01" + bytes(9) + b"\x03\x00\xb7\x00"
+            good ∈ bytes ← b"\x7fELF" + header + bytes(44)
+            other ∈ bytes ← good[:18] + b"\x3e" + good[19:]
+            if abi == "x86_64":
+                other ← good[:18] + b"\xb7" + good[19:]
+            exercise(path, abi, good, good, False, "")
+            exercise(path, abi, good, other, False, "wrong native target")
+            exercise(path, abi, other, other, False, "wrong native target")
+            exercise(path, abi, good, good[:-1] + b"x", False, "different native bytes")
+            exercise(path, abi, good, good, True, "unexpected native entries")
+    print("PASS three native payloads and twelve rejected substitutions")
+
+
+arguments ∈ list[str] ← sys.argv
+if len(arguments) == 2 and arguments[1] == "--self-test":
+    controls()
+elif len(arguments) == 4:
+    print(check(arguments[1], arguments[2], bytes(Path(arguments[3]).read_bytes())))
+else:
+    raise ValueError("expected APK ABI STRIPPED_LIBRARY")

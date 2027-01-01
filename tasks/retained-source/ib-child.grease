@@ -1,0 +1,3 @@
+#!/usr/bin/env -S ${KITCHEN_GREASE}
+# bin/ib execs GREASE as a single path. Keep its child in the same inherited mode.
+exec $[ENV.KITCHEN_GREASE] +O ysh:all @ARGV

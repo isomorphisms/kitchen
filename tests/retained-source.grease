@@ -1,0 +1,130 @@
+#!/usr/bin/env grease
+# Disposable Linux fixture. Run with the exact Grease executable and the pinned IB root.
+umask 077
+var tests = $(dirname -- $0)
+var root = $(realpath -- "$tests/..")
+var candidate = "$root/tasks/retained-source/2.grease"
+var reply = "$root/tests/fixtures/retained-source/reply.grease"
+var runner = $1
+var checkout = $2
+var work = $(mktemp -d)
+trap --add EXIT { rm -rf -- $work }
+var first = "$work/first directory"
+var other = "$work/another directory"
+var home = "$work/selected store"
+var raw = "$work/source bytes"
+var manifest = "$work/origin A.tsv"
+var changed = "$work/origin B.tsv"
+var output = "$work/output"
+var error = "$work/error"
+var launcher_hash = $(sha256sum < $runner | cut -d ' ' -f 1)
+var reply_hash = $(sha256sum < $reply | cut -d ' ' -f 1)
+write -- "Grease entry point SHA-256 $launcher_hash"
+mkdir -- $first $other $home
+printf 'untouched\n' > "$home/unrelated"
+# IB's fixed portable-evidence examples have independent, known IDs.
+printf '# synthetic only\nhttps://example.invalid/a\nhttps://example.invalid/a\n# $(touch NEVER_EXECUTE)\n' > $raw
+var hash = $(sha256sum < $raw | cut -d ' ' -f 1)
+var count = $(wc -c < $raw | tr -d '[:space:]')
+printf 'source_kind\traw_urls\nsource_identity\tfixture-origin-A\nsource_generation\t1\nacquired_at\t2026-10-08T00:00:00Z\nprivacy\tordinary\nmodel\tallow\nexposure\tlocal-only\nsha256\t%s\nbyte_count\t%s\n' $hash $count > $manifest
+sed 's/fixture-origin-A/fixture-origin-B/' $manifest > $changed
+var id_a = '6417fb2d83faf7c85c74114bf1a6f08ddeab64b393e9dab0926f07126996a711'
+var id_b = '6ddf7ca08227cfb84dc46684e22b0186a06764d7301fb1012615022b43256211'
+var item = "$home/cauldron/sources/$id_a"
+
+proc invoke(directory, store, executable, digest, ib, source, provenance) {
+  env -C $directory IB_HOME=$store KITCHEN_GREASE_SHA256=$digest $runner $candidate \
+    $executable $ib $source $provenance
+}
+
+proc refuse(reason, store, executable, digest, ib, source, provenance) {
+  try { invoke $first $store $executable $digest $ib $source $provenance > $output 2> $error }
+  if (_error.code === 0) { write -- "Unexpected success for $reason" >&2; exit 1 }
+  test ! -s $output
+  if grep -F 'PASS' $error { exit 1 }
+  if ! grep -F -- $reason $error > /dev/null { cat $error >&2; exit 1 }
+}
+
+proc retain(directory, provenance, expected) {
+  invoke $directory $home $runner $launcher_hash $checkout $raw $provenance > $output
+  printf '%s\n' $expected > "$work/expected"
+  cmp "$work/expected" $output
+  cmp $raw "$home/cauldron/sources/$expected/raw"
+  cmp $provenance "$home/cauldron/sources/$expected/provenance.tsv"
+}
+
+# Version 1 accepts a no-op child with an empty result and no source store.
+env -C $first IB_HOME="$work/old" $runner +O ysh:all "$root/tasks/retained-source/1.grease" \
+  /usr/bin/true $checkout $raw $manifest > $output 2> $error
+grep -F 'PASS' $error > /dev/null
+test ! -s $output
+test ! -e "$work/old"
+var noop_hash = $(sha256sum < /usr/bin/true | cut -d ' ' -f 1)
+refuse 'one source ID' $home /usr/bin/true $noop_hash $checkout $raw $manifest
+refuse 'runtime digest' $home /usr/bin/true $launcher_hash $checkout $raw $manifest
+refuse 'absolute' state $runner $launcher_hash $checkout $raw $manifest
+refuse 'absolute' '' $runner $launcher_hash $checkout $raw $manifest
+refuse 'absolute' $home $runner $launcher_hash $checkout relative $manifest
+refuse 'checkout root' $home $runner $launcher_hash "$checkout/bin" $raw $manifest
+test ! -e "$first/state"
+test ! -e "$home/cauldron"
+write -- 'PASS original false success reproduced, no-op and ambiguous inputs refused'
+
+# Only the disposable clone is ever changed.
+var clone = "$work/IB copy"
+git clone --quiet --no-local --depth 1 $checkout $clone
+git -C $clone update-index --assume-unchanged bin/ib
+printf '\n# changed\n' >> "$clone/bin/ib"
+refuse 'bin/ib' $home $runner $launcher_hash $clone $raw $manifest
+git -C $clone update-index --no-assume-unchanged bin/ib
+refuse 'tracked IB files' $home $runner $launcher_hash $clone $raw $manifest
+git -C $clone restore -- bin/ib
+git -C $clone -c user.name=Fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m fixture
+refuse 'IB revision' $home $runner $launcher_hash $clone $raw $manifest
+test ! -e "$home/cauldron"
+
+retain $first $manifest $id_a
+retain $other $manifest $id_a
+retain $other $changed $id_b
+cmp $manifest "$item/provenance.tsv"
+sed 's/privacy\tordinary/privacy\tprivate/;s/model\tallow/model\tdeny/' $manifest > "$work/private.tsv"
+invoke $other $home $runner $launcher_hash $checkout $raw "$work/private.tsv" > $output
+var private_id = $(cat $output)
+test $private_id != $id_a
+cmp "$work/private.tsv" "$home/cauldron/sources/$private_id/provenance.tsv"
+cmp $manifest "$item/provenance.tsv"
+test ! -e "$first/NEVER_EXECUTE"
+test ! -e "$other/NEVER_EXECUTE"
+test ! -e "$home/pensieve"
+write -- 'PASS pinned launcher, two directories, distinct origins, private and ordinary readback'
+
+setglobal ENV.TEST_GREASE = runner
+setglobal ENV.TEST_REPLY = "$work/reply"
+setglobal ENV.TEST_EXIT = '0'
+printf '%s\n' $id_b > "$work/reply"
+refuse 'provenance' $home $reply $reply_hash $checkout $raw $manifest
+printf '%s\n\n' $id_a > "$work/reply"
+refuse 'one source ID' $home $reply $reply_hash $checkout $raw $manifest
+printf '%s\n%s\n' $id_a $id_b > "$work/reply"
+refuse 'one source ID' $home $reply $reply_hash $checkout $raw $manifest
+printf '%s\n' $id_a > "$work/reply"
+refuse 'verification' "$work/missing" $reply $reply_hash $checkout $raw $manifest
+printf 'different selection\n' > "$work/other bytes"
+refuse 'source bytes differ' $home $reply $reply_hash $checkout "$work/other bytes" $manifest
+setglobal ENV.TEST_EXIT = '17'
+refuse 'intake failed' $home $reply $reply_hash $checkout $raw $manifest
+write -- 'PASS foreign, extra, missing-store and failed-child receipts rejected'
+
+printf 'altered' >> "$item/raw"
+setglobal ENV.TEST_EXIT = '0'
+refuse 'verification' $home $reply $reply_hash $checkout $raw $manifest
+refuse 'intake failed' $home $runner $launcher_hash $checkout $raw $manifest
+grep -F 'altered' "$item/raw" > /dev/null
+cmp $manifest "$item/provenance.tsv"
+var second_item = "$home/cauldron/sources/$id_b"
+printf 'altered\n' >> "$second_item/provenance.tsv"
+refuse 'intake failed' $home $runner $launcher_hash $checkout $raw $changed
+grep -Fx 'altered' "$second_item/provenance.tsv" > /dev/null
+cmp $raw "$second_item/raw"
+grep -Fx 'untouched' "$home/unrelated" > /dev/null
+write -- 'PASS damaged record and unrelated data preserved'
