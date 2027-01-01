@@ -19,3 +19,13 @@ It must:
 No browser authentication, private endpoint call, conversation move, merge,
 release or deployment is permitted.
 
+
+## Clean source test for the stacked procedure
+
+Before Ike starts, compare the index and files on disk independently with
+each of the four commits. Refuse untracked inputs even if ignored, except
+for the separately built Ike executable. Keep the original recipe graph.
+Reject existing output paths before the Makefiles can clean them. Verify
+the driver, executable, graph and consumed source paths. A staged change
+must leave the evidence directory empty even when the API and independent
+checks would still pass. Exercise a clean build through real Ike last.

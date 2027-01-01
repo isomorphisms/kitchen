@@ -56,3 +56,16 @@ check. There is no new registered Ike execution receipt. The published
 Flexible Pipes source list still selects the historical Kitchen pin.
 A fresh registered run with the new pin and the exact native Grease
 producer remains necessary for that evidence.
+
+## Subsequent local full replay
+
+On Debian x86-64, the exact native Grease binary was available at the
+producer's `_bin/cxx-asan/ysh` path, SHA-256
+`7e31cd05b7a9d8fb2a4a9e003a7f3fcb0159138506d17f0fb28da8cbe22aa85c`.
+Leak detection was disabled for the traced container. With the ICK driver
+above and Ike compiled from `93f9eb0aee9094757414df8a7929c89b6a294b0c`,
+Kitchen `e26a9988e7edac8415a66c5b7581b10733a126a6` passed the two clean
+preparations, 19 refusals and all 13 recipe commands. The five-record
+report reproduced the hash above. The independent checks rejected all
+three mutants and the skipped trigger. This is a local Linux loopback
+result. It does not refresh Flexible Pipes registration or device evidence.
