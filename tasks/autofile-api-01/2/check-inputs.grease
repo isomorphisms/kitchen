@@ -1,0 +1,56 @@
+#!/usr/bin/env grease
+set -o errexit -o nounset -o pipefail
+if (int($#) !== 11) { echo 'requires the eleven procedure arguments' >&2; exit 2 }
+var scratch = "$(mktemp -d)"
+trap --add EXIT { rm -rf -- "$scratch" }
+copy_source() {
+  test -d "$1"
+  git -c protocol.allow=never -c protocol.file.allow=always clone -q --no-local --no-checkout -- "$1" "$3"
+  git -C "$3" checkout -q --detach "$2"
+}
+var producer = "$scratch/producer"
+var verifier = "$scratch/verifier"
+var kitchen = "$scratch/kitchen"
+var ike = "$scratch/ike"
+var runtime = ${10}
+var evidence = ${11}
+test -d "$evidence"
+test -z "$(ls -A -- "$evidence")"
+copy_source "$1" "$2" "$producer"
+copy_source "$3" "$4" "$verifier"
+copy_source "$5" "$6" "$kitchen"
+copy_source "$7" "$8" "$ike"
+cp "$7/ike" "$ike/ike"
+var driver = "$kitchen/tasks/autofile-api-01/1.grease"
+probe() {
+  "$runtime" "$driver" "$producer" "$2" "$verifier" "$4" "$kitchen" "$6" \
+    "$ike" "$8" "$9" "$runtime" "$evidence"
+}
+refuse() {
+  var description = $1
+  shift
+  try { probe "$@" > "$scratch/log" 2>&1 }
+  if (_error.code === 0) { echo "accepted $description" >&2; exit 1 }
+  test -z "$(ls -A -- "$evidence")"
+  test ! -e "$producer/build"
+  test ! -e "$verifier/autofile-api/build"
+  printf 'rejected %s\n' "$description"
+}
+for file in "$producer/src/autofile_api.c" "$verifier/autofile-api/check.c" \
+    "$kitchen/tasks/autofile-api-01/1/Ikefile" "$ike/ike.c"; do
+  var folder = "$(dirname -- "$file")"
+  var name = "$(basename -- "$file")"
+  printf '\n/* changed */\n' >> "$file"
+  refuse "unstaged $name" "$@"
+  git -C "$folder" add -- "$name"
+  refuse "staged $name" "$@"
+  git -C "$folder" restore --source=HEAD --worktree -- "$name"
+  refuse "index only $name" "$@"
+  git -C "$folder" restore --staged -- "$name"
+done
+printf 'GNUmakefile\n' >> "$producer/.git/info/exclude"
+touch "$producer/GNUmakefile"
+refuse 'ignored makefile' "$@"
+rm -- "$producer/GNUmakefile"
+probe "$@"
+grep -Fx "$(printf 'final_result\tPASS')" "$evidence/ike.tsv"
