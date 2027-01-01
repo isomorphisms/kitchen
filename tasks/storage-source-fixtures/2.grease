@@ -1,0 +1,66 @@
+#!/usr/bin/env grease
+set -eu
+umask 077
+ib=${STORAGE_IB_ROOT:?explicit IB checkout required}
+revision=${STORAGE_IB_REVISION:?expected exact IB commit required}
+runner=${GREASE:?verified Grease runtime required}
+output=${STORAGE_RECEIPT_DIR:?explicit unused receipt directory required}
+fail() { printf 'storage source qualification: %s\n' "$*" >&2; exit 2; }
+for path in "$ib" "$runner" "$output"; do
+ case $path in /*) ;; *) fail 'paths must be absolute' ;; esac
+done
+origin=$(git -C "$ib" remote get-url origin)
+case $origin in https://github.com/isomorphisms/ib.git|https://github.com/isomorphisms/ib) ;; *) fail 'unexpected IB origin' ;; esac
+test "$(git -C "$ib" rev-parse HEAD)" = "$revision" || fail 'IB revision mismatch'
+tree=$(git -C "$ib" rev-parse "$revision^{tree}")
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT HUP INT TERM
+for directory in bin lib lib/ib tests; do
+ test ! -L "$ib/$directory" || fail 'linked source directory'
+ mkdir -p "$scratch/$directory"
+done
+for file in bin/ib bin/ib-source.grease bin/retain-source.grease bin/project-raw-urls.grease lib/ib/pensieve.grease lib/ib/chatgpt-source.jq tests/retained-source.grease; do
+ test -f "$ib/$file" && test ! -L "$ib/$file" || fail 'expected a regular file'
+ expected=$(git -C "$ib" rev-parse "$revision:$file")
+ actual=$(git -C "$ib" hash-object --no-filters "$ib/$file")
+ test "$expected" = "$actual" || fail 'IB implementation/test bytes differ from the expected commit'
+ git -C "$ib" cat-file blob "$expected" > "$scratch/$file"
+done
+test ! -e "$output" && test ! -L "$output" || fail 'receipt directory already exists'
+mkdir -- "$output"
+if "$runner" "$scratch/tests/retained-source.grease" > "$output/stdout.txt" 2> "$output/stderr.txt"; then
+ grep -Fx 'PASS Grease retained-source, graph/reference, history, rebuild and refusal fixtures; live source NOT_RUN' "$output/stdout.txt" >/dev/null || fail 'fixture returned zero without semantic completion'
+else
+ fail 'retained-source fixture failed; inspect the private output streams'
+fi
+# Independently qualify the search command. The original IB fixture only
+# looked for a filename and could hide failure on the left of a pipeline.
+export IB_HOME=$scratch/state
+printf '%s\n' '[{"id":"k","mapping":{"root":{"message":{"id":"m","content":{"content_type":"text","parts":["kitchen lookup"]}}}}}]' > "$scratch/chat"
+retain_chat() {
+ printf 'source\tkitchen\ncorpus\tsynthetic\nprovider\tlocal\nobject\tchat\nversion\t1\nmember\t-\nacquired_at\t2026-10-06T00:00:00Z\nprivacy\t%s\nmodel\tdeny\n' "$1" > "$scratch/metadata"
+ "$runner" "$scratch/bin/ib-source.grease" retain chatgpt-export "$scratch/chat" "$scratch/metadata"
+}
+private_id=$(retain_chat private)
+ordinary_id=$(retain_chat ordinary)
+test "$private_id" != "$ordinary_id" || fail 'source policy collapsed'
+for pass in initial rebuilt; do
+ if test "$pass" = rebuilt; then
+  rm -rf -- "$IB_HOME/pensieve"
+ fi
+ "$runner" "$scratch/bin/ib-source.grease" distill "$private_id" > /dev/null
+ "$runner" "$scratch/bin/ib" search 'kitchen lookup' > "$scratch/hits" || fail 'private search status'
+ test ! -s "$scratch/hits" || fail 'private source visible'
+ "$runner" "$scratch/bin/ib-source.grease" distill "$ordinary_id" > /dev/null
+ "$runner" "$scratch/bin/ib" search 'kitchen lookup' > "$scratch/hits" || fail 'ordinary search status'
+ printf '%s/pensieve/sources/ordinary/%s/text/messages.txt:1:/0/mapping/root\t"kitchen lookup"\n' "$IB_HOME" "$ordinary_id" > "$scratch/expected"
+ cmp -s "$scratch/expected" "$scratch/hits" || fail 'unexpected search result'
+done
+printf 'PASS exact ordinary-only search before and after rebuild\n' >> "$output/stdout.txt"
+{
+ printf 'schema\tstorage-source-fixture-v1\nresult\tPASS\nscope\thost-fixture\n'
+ printf 'ib_revision\t%s\nib_tree\t%s\nruntime_sha256\t%s\n' "$revision" "$tree" "$(sha256sum "$runner" | cut -d ' ' -f 1)"
+ printf 'stdout_sha256\t%s\nstderr_sha256\t%s\n' "$(sha256sum "$output/stdout.txt" | cut -d ' ' -f 1)" "$(sha256sum "$output/stderr.txt" | cut -d ' ' -f 1)"
+ printf 'live\tNOT_RUN\nphysical\tNOT_RUN\n'
+} > "$output/receipt.tsv"
+printf 'PASS storage source host qualification\n'

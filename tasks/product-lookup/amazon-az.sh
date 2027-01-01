@@ -36,6 +36,7 @@ esac
 [ -f "$az_bin" ] && [ -r "$az_bin" ] ||
     fail "AZ backend not readable: $az_bin"
 command -v git >/dev/null 2>&1 || fail "git is required for AZ blob verification"
+command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is required for runtime verification"
 
 # Workbench Cat Food wrapper is admitted only against its checked-out,
 # canonical source with no edited bytes. A mere matching path is not proof.
@@ -45,15 +46,18 @@ if [ -n "${CATFOOD_ROOT:-}" ] &&
     checkout=$CATFOOD_ROOT/az
     source=$checkout/bin/az
     [ -f "$source" ] || fail "Cat Food AZ source checkout missing: $source"
-    grep -Fq '# catfood az wrapper' "$az_bin" ||
-        fail "Cat Food stable AZ command is not a Cat Food wrapper"
+    # Exact update-tools.ysh launcher from the Cat Food revision in README.
+    # It resolves the workspace from its own location, not from GREASE.
+    launcher_digest=$(sha256sum < "$az_bin")
+    [ "${launcher_digest%% *}" = 95323eadff36348fffc32f7d793ab214ddf2d66cb410ee79ffe4b73e8379e00a ] ||
+        fail "Cat Food AZ launcher digest mismatch"
     origin=$(git -C "$checkout" remote get-url origin 2>/dev/null || true)
     case "$origin" in
         https://github.com/Ashtray-Archer/az|https://github.com/Ashtray-Archer/az.git|git@github.com:Ashtray-Archer/az.git|ssh://git@github.com/Ashtray-Archer/az.git) ;;
         *) fail "wrong AZ origin: $origin" ;;
     esac
     head_blob=$(git -C "$checkout" rev-parse HEAD:bin/az 2>/dev/null || true)
-    work_blob=$(git hash-object -- "$source")
+    work_blob=$(git hash-object --no-filters --stdin < "$source")
     [ -n "$head_blob" ] && [ "$head_blob" = "$work_blob" ] ||
         fail "Cat Food AZ source bytes differ from committed HEAD"
     verified_source=$head_blob
@@ -68,7 +72,7 @@ if [ -z "$verified_source" ] && [ -z "$expected" ]; then
 fi
 actual=$verified_source
 if [ -z "$actual" ]; then
-    actual=$(git hash-object -- "$az_bin")
+    actual=$(git hash-object --no-filters --stdin < "$az_bin")
 fi
 case "$expected" in
     "" ) ;;
@@ -79,6 +83,9 @@ if [ -n "$expected" ] && [ "$expected" != "$actual" ]; then
 fi
 
 grease=${GREASE:-${GREASE_BINARY:-}}
+if [ -n "$verified_source" ] && [ -z "$grease" ]; then
+    grease=$CATFOOD_ROOT/bin/grease
+fi
 if [ -z "$grease" ] && [ -n "$catfood_bin" ] &&
    [ -x "$catfood_bin/grease" ]; then
     grease=$catfood_bin/grease
@@ -88,11 +95,30 @@ case "$grease" in
     /*) ;;
     *) grease=$(command -v "$grease" 2>/dev/null || true) ;;
 esac
-[ -n "$grease" ] && [ -x "$grease" ] ||
+case "$grease" in
+    /*) ;;
+    *) fail "Grease executable not found at an absolute path" ;;
+esac
+[ -f "$grease" ] && [ -x "$grease" ] ||
     fail "Grease executable not found or not executable"
+if [ -n "$verified_source" ]; then
+    # The stable launcher always executes the package-local path. Reject a
+    # conflicting explicit selection even if both files have identical bytes.
+    [ "$grease" -ef "$CATFOOD_ROOT/bin/grease" ] ||
+        fail "Cat Food launcher would invoke a different Grease"
+    grease=$CATFOOD_ROOT/bin/grease
+    [ -x "$grease" ] || fail "Cat Food Grease is not executable"
+fi
+runtime_pin=${AZ_EXPECTED_GREASE_SHA256:-}
+case "$runtime_pin" in
+    *[!a-f0-9]*) fail "invalid AZ_EXPECTED_GREASE_SHA256" ;;
+esac
+[ "${#runtime_pin}" = 64 ] || fail "supply AZ_EXPECTED_GREASE_SHA256 from the approved package"
+runtime_digest=$(sha256sum < "$grease")
+[ "${runtime_digest%% *}" = "$runtime_pin" ] || fail "Grease digest mismatch"
 
-printf 'kitchen amazon-az: verified az_blob=%s az_bin=%s grease=%s\n' \
-    "$actual" "$az_bin" "$grease" >&2
+printf 'kitchen amazon-az: verified az_blob=%s az_bin=%s grease=%s grease_sha256=%s\n' \
+    "$actual" "$az_bin" "$grease" "$runtime_pin" >&2
 
 # Cat Food's stable executable is already a reviewed Grease-launch wrapper.
 # Launch it as a command, not as Grease source (which would double-interpret

@@ -13,4 +13,4 @@ and dates intact. In particular, do not generalize:
 - a shared-storage path into an executable path.
 
 Relevant upstream starting point:
-https://github.com/isomorphisms/catfood/blob/main/AGENTS.md
+https://github.com/isomorphisms/catfood/blob/catfood/AGENTS.md

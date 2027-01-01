@@ -20,30 +20,21 @@ runtime may be the Cat Food stable command under `$CATFOOD_ROOT/bin/az`
 (workbench) or `~/opt/bin/az` (packaged runtime), or the Termux-installed
 source under `$PREFIX/bin/az`.
 
-When `AZ_BIN` is set, it takes precedence and **does not require**
-`PREFIX`. A direct installed AZ source requires the exact reviewed Git
-blob in `AZ_EXPECTED_BLOB`; a Cat Food stable workbench command is admitted
-only when its canonical AZ checkout, HEAD and working bytes agree (and the
-optional `AZ_EXPECTED_BLOB` agrees). The Cat Food stable wrapper is executed
-directly, since it already invokes Grease. A directly installed AZ script is
-interpreted by Grease. Neither an arbitrary file named `az` nor an unverified
-Termux executable is sufficient.
+An explicit absolute `AZ_BIN` takes precedence and works without
+`PREFIX`. A direct AZ source requires the reviewed Git blob in
+`AZ_EXPECTED_BLOB`. The stable workbench command requires the full
+[Cat Food launcher](https://github.com/isomorphisms/catfood/blob/9599dd1ba25227d34fe682f9e8a5e710590b24b5/update-tools.ysh#L197-L205)
+and the canonical AZ checkout at the same root. The launcher computes its
+location at runtime, so moving the whole installation does not change its
+bytes. An optional `AZ_EXPECTED_BLOB` constrains that checkout as well.
 
-For a direct Termux installation, the syntax is:
-
-```sh
-grease "$PREFIX/bin/az" doctor
-grease "$PREFIX/bin/az" search "MIRO A1 LCD digitizer screen assembly"
-grease "$PREFIX/bin/az" price B0ABC123
-grease "$PREFIX/bin/az" history B0ABC123
-grease "$PREFIX/bin/az" link B0ABC123
-```
-
-The maintained Kitchen entry point is:
-
-```sh
-sh tasks/product-lookup/amazon-az.sh search "MIRO A1 LCD digitizer screen assembly"
-```
+For every invocation, the caller supplies `AZ_EXPECTED_GREASE_SHA256`
+from the matching target's verified package record. The wrapper must check
+the runtime it will actually execute. A different explicit Grease executable
+cannot authorize the workbench command. Missing pins, swapped executables,
+edits to the launcher and edits to the source must stop before dispatch.
+The test must include a launcher edit that preserves normal output. The
+caller must obtain pins independently of the installation under test.
 
 It accepts only `doctor`, `search`, `price`, `history`, and `link`,
 passes each argument unchanged, refuses absent Grease or unverified executable
@@ -52,10 +43,30 @@ contains **unverified** ASIN candidates; a tagged link is not product-fit,
 price or stock evidence. See AZ's `AZ_SEARCH_STATUS_FILE` and the named
 Flexible Pipes `amazon-product-lookup` for product-fit gating and receipts.
 
-Offline wrapper/location fixture tests: `sh tests/amazon-az-contract.sh`.
-Those tests use a fake Grease interpreter to check Kitchen dispatch, **not**
-to certify the real AZ/Grease runtime. The provider and cross-repository
-integration require separate exact-source execution.
+Kitchen retains the existing stage-zero POSIX interface at
+`tasks/product-lookup/amazon-az.sh` for callers that supply these pins.
+Execute via `sh` with the absolute path and the unchanged AZ arguments.
+The wrapper checks the stable launcher SHA-256
+`95323eadff36348fffc32f7d793ab214ddf2d66cb410ee79ffe4b73e8379e00a`.
+The caller remains responsible for supplying a trusted package record.
+
+### Offline checks
+
+The old wrapper accepted an extra comment after the launcher's final
+`exec` and an altered runtime. Both still produced the expected link.
+The location test at `tests/amazon-az-contract.sh` now exercises relocation,
+argument preservation, wrong origin, missing pins and byte changes with a
+stand-in interpreter.
+
+Run `tests/amazon-az-runtime.grease` under the Linux x86-64 D package,
+supplying absolute paths to the pinned Cat Food checkout, the
+[AZ checkout](https://github.com/Ashtray-Archer/az/tree/fa231dab2d0a654530d191067f531cc515bac807)
+and that native executable. The test binds the package digest, extracts
+the launcher from Cat Food and compares both paths with the direct AZ
+result for an offline link. The clean cases passed with Grease revision
+`7ed58747384b1be45fb6f26fc57985ee88bf30a2`. The altered launcher and
+runtime were refused. No product search, account, Android device or
+registered Flexible Pipes execution was involved.
 
 ## AbeBooks lowest used result by ISBN
 

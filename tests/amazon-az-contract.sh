@@ -12,6 +12,9 @@ cat > "$tmp/bin/grease" <<'EOF'
 exec /bin/sh "$@"
 EOF
 chmod +x "$tmp/bin/grease"
+AZ_EXPECTED_GREASE_SHA256=$(sha256sum < "$tmp/bin/grease" | cut -d ' ' -f1)
+export AZ_EXPECTED_GREASE_SHA256
+unset GREASE GREASE_BINARY CATFOOD_BIN CATFOOD_ROOT AZ_BIN AZ_EXPECTED_BLOB PREFIX
 
 cat > "$tmp/installed path/az" <<'EOF'
 #!/bin/sh
@@ -61,7 +64,13 @@ cp "$tmp/installed path/az" "$tmp/food/az/bin/az"
 cat > "$tmp/food/bin/az" <<'EOF'
 #!/bin/sh
 # catfood az wrapper
-exec "$CATFOOD_ROOT/bin/grease" "$CATFOOD_ROOT/az/bin/az" "$@"
+set -eu
+bin_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+workspace=$(dirname -- "$bin_dir")
+name=$(basename -- "$0")
+script=$workspace/az/bin/$name
+
+exec "$workspace/bin/grease" "$script" "$@"
 EOF
 chmod +x "$tmp/food/bin/az"
 git -C "$tmp/food/az" init -q
@@ -75,6 +84,42 @@ output=$(env -u AZ_BIN -u PREFIX -u AZ_EXPECTED_BLOB \
 [ "$output" = "$(printf 'link\nB000CCFXYY')" ] || {
     echo "Cat Food stable bin resolution failed" >&2; exit 1;
 }
+# Relocation leaves the canonical launch bytes intact. A comment edit after
+# exec leaves the output intact too, but must still fail before dispatch.
+mv "$tmp/food" "$tmp/relocated food"
+food="$tmp/relocated food"
+output=$(CATFOOD_ROOT="$food" /bin/sh "$wrapper" search 'quoted & spaced')
+test "$output" = "$(printf 'search\nquoted & spaced')"
+cp "$food/bin/az" "$tmp/good-az"
+printf '\n# altered after exec\n' >> "$food/bin/az"
+test "$("$food/bin/az" link B000CCFXYY)" = "$(printf 'link\nB000CCFXYY')"
+if CATFOOD_ROOT="$food" /bin/sh "$wrapper" link B000CCFXYY > "$tmp/out" 2> "$tmp/err"; then
+    echo "changed Cat Food launcher accepted" >&2; exit 1
+fi
+test ! -s "$tmp/out"
+grep -Fq 'launcher digest mismatch' "$tmp/err"
+cp "$tmp/good-az" "$food/bin/az"
+if CATFOOD_ROOT="$food" GREASE="$tmp/bin/grease" /bin/sh "$wrapper" doctor > "$tmp/out" 2> "$tmp/err"; then
+    echo "wrong runtime selected for Cat Food" >&2; exit 1
+fi
+grep -Fq 'different Grease' "$tmp/err"
+printf '\n# altered after exec\n' >> "$food/bin/grease"
+if CATFOOD_ROOT="$food" /bin/sh "$wrapper" doctor > "$tmp/out" 2> "$tmp/err"; then
+    echo "changed runtime accepted" >&2; exit 1
+fi
+test ! -s "$tmp/out"
+grep -Fq 'Grease digest mismatch' "$tmp/err"
+if AZ_BIN="$tmp/installed path/az" AZ_EXPECTED_BLOB="$pin" GREASE="$food/bin/grease" \
+    /bin/sh "$wrapper" doctor > "$tmp/out" 2> "$tmp/err"; then
+    echo "direct launch accepted changed runtime" >&2; exit 1
+fi
+grep -Fq 'Grease digest mismatch' "$tmp/err"
+cp "$tmp/bin/grease" "$food/bin/grease"
+if env -u AZ_EXPECTED_GREASE_SHA256 CATFOOD_ROOT="$food" /bin/sh "$wrapper" doctor > "$tmp/out" 2> "$tmp/err"; then
+    echo "missing Grease pin accepted" >&2; exit 1
+fi
+grep -Fq 'AZ_EXPECTED_GREASE_SHA256' "$tmp/err"
+mv "$food" "$tmp/food"
 git -C "$tmp/food/az" remote set-url origin https://github.com/untrusted/az.git
 if env -u AZ_BIN -u PREFIX -u AZ_EXPECTED_BLOB CATFOOD_ROOT="$tmp/food" \
     /bin/sh "$wrapper" doctor >/dev/null 2>&1; then

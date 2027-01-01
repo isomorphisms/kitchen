@@ -1,0 +1,4 @@
+stage_id	actor	required	selected	depends_on	claim
+job-envelope	flexible-pipes	yes	yes	-	registered_transfer_envelope
+independent-merge-checks	flexible-pipes	yes	yes	job-envelope	host_transfer_and_package_fixture
+composite-outcome	kitchen	yes	yes	-	host_workflow_completion
