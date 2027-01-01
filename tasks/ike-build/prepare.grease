@@ -1,0 +1,39 @@
+#!/usr/bin/env grease
+shopt --set errexit nounset pipefail
+
+if (int($#) < 12 or int($#) > 13) {
+    echo 'Ike preparation requires its source and material bindings and at most one target' >&2
+    exit 2
+}
+var grease = "$5"
+var grease_sha = "$6"
+var approved = "${12}"
+if (int($#) === 13) {
+    if test "${13}" != "$approved" {
+        echo 'Ike preparation refused unsupported target or Make argument' >&2
+        exit 2
+    }
+    set -- "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "${11}" "${12}"
+}
+
+# Check the interpreter bytes before asking it to run the shared preflight.
+test -f "$grease"
+test -x "$grease"
+test "$grease" = "$(/usr/bin/realpath -e -- "$grease")"
+var actual = "$(/usr/bin/sha256sum < "$grease" | /usr/bin/cut -d ' ' -f1)"
+if test "$actual" != "$grease_sha" {
+    echo 'Ike preparation refused Grease digest mismatch' >&2
+    exit 2
+}
+var script = "$(/usr/bin/realpath -e -- "$0")"
+var body = "$(/usr/bin/dirname -- "$script")/1.grease"
+"$grease" "$body" check "$@"
+
+printf '%s\n' '#!/usr/bin/env grease'
+printf 'set -- run'
+for value in "$@" {
+    var escaped = "$(printf '%s' "$value" | /usr/bin/sed "s/'/'\\\\''/g")"
+    printf " '%s'" "$escaped"
+}
+printf ' "$@"\n'
+/usr/bin/cat -- "$body"
