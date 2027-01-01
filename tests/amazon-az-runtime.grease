@@ -1,0 +1,63 @@
+#!/usr/bin/env grease
+set -o errexit -o nounset -o pipefail
+if (int($#) !== 3) { echo 'requires CATFOOD_CHECKOUT AZ_CHECKOUT NATIVE_GREASE' >&2; exit 2 }
+var catfood = $1
+var az = $2
+var grease = $3
+var script_dir = "$(dirname -- "$0")"
+var wrapper = "$(realpath -e -- "$script_dir/../tasks/product-lookup/amazon-az.sh")"
+var scratch = "$(mktemp -d)"
+trap --add EXIT { rm -rf -- "$scratch" }
+var food = "$scratch/relocated workbench"
+var runtime_pin = 'be22b42864c36b16c2c7f2dc8a2f48fa94e710b67aaf7483e8c39d59ede77420'
+var source_pin = 'a6ce51a5148225db3da7ae4911b2ade43e826848'
+test "$(git -C "$catfood" rev-parse HEAD)" = 9599dd1ba25227d34fe682f9e8a5e710590b24b5
+test "$(git -C "$az" rev-parse HEAD)" = fa231dab2d0a654530d191067f531cc515bac807
+test "$(git -C "$az" rev-parse HEAD:bin/az)" = "$source_pin"
+test "$(sha256sum < "$grease" | cut -d ' ' -f 1)" = "$runtime_pin"
+test -d "$az"
+mkdir -p "$food/bin" "$scratch/home"
+git -c advice.detachedHead=false clone -q --local --no-hardlinks "$az" "$food/az"
+git -C "$food/az" remote set-url origin "$(git -C "$az" remote get-url origin)"
+git -C "$catfood" show HEAD:update-tools.ysh | sed -n '197,205p' > "$food/bin/az"
+chmod 755 "$food/bin/az"
+install -m 755 "$grease" "$food/bin/grease"
+
+proc offline (...args) {
+    env -i PATH=/usr/bin:/bin HOME="$scratch/home" AZ_PARTNER_TAG=fixture-20 \
+        AZ_EXPECTED_BLOB="$source_pin" AZ_EXPECTED_GREASE_SHA256="$runtime_pin" @args
+}
+proc stable {
+    offline CATFOOD_ROOT="$food" /bin/sh "$wrapper" link B000CCFXYY
+}
+proc direct {
+    offline AZ_BIN="$food/az/bin/az" GREASE="$food/bin/grease" /bin/sh "$wrapper" link B000CCFXYY
+}
+cd -- "$scratch"
+offline "$grease" "$food/az/bin/az" link B000CCFXYY > expected
+test -s expected
+stable > stable.out
+direct > direct.out
+cmp expected stable.out
+cmp expected direct.out
+printf '\n# changed after exec\n' >> "$food/bin/az"
+offline "$food/bin/az" link B000CCFXYY > unchanged.out
+cmp expected unchanged.out
+try { stable } > changed.out 2> changed.err
+if (_error.code !== 2) { exit 1 }
+test ! -s changed.out
+grep -Fq 'launcher digest mismatch' changed.err
+git -C "$catfood" show HEAD:update-tools.ysh | sed -n '197,205p' > "$food/bin/az"
+cp "$grease" replacement
+printf '\0' >> replacement
+chmod 755 replacement
+mv replacement "$food/bin/grease"
+try { stable } > changed.out 2> changed.err
+if (_error.code !== 2) { exit 1 }
+test ! -s changed.out
+grep -Fq 'Grease digest mismatch' changed.err
+try { direct } > changed.out 2> changed.err
+if (_error.code !== 2) { exit 1 }
+test ! -s changed.out
+grep -Fq 'Grease digest mismatch' changed.err
+echo 'PASS offline AZ and packaged D Grease, both launch paths and altered inputs'
