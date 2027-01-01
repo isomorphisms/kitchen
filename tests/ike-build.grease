@@ -73,6 +73,26 @@ for attempt in "$fixture/first attempt" "$fixture/second 'attempt'" {
 }
 cmp -- "$fixture/first attempt/ike.tsv" "$fixture/second 'attempt'/ike.tsv"
 
+# These plans have the right target, runner and digest. Only the independent
+# event comparison can distinguish them from an approved run.
+proc check_wrong_plan (name, expected_diagnostic, matching_receipt) {
+    var different_plan = "$fixture/$name.plan"
+    var program = "$fixture/$name.grease"
+    var directory = "$fixture/$name"
+    "$grease" "$kitchen/tasks/ike-build/prepare.grease" "$source" "$commit" \
+        "$ike" "$ike_sha" "$grease" "$grease_sha" "$ikefile_sha" \
+        "$verifier" "$verifier_sha" "$different_plan" "$(hash "$different_plan")" build > "$program"
+    try { "$grease" "$program" "$directory" } > "$directory.stdout" 2> "$directory.stderr"
+    if (_error.code === 0) { exit 1 }
+    grep -Fq "$expected_diagnostic" "$directory.stderr"
+    grep -Fxq '0' "$directory/ike.exit"
+    cmp -- "$matching_receipt" "$directory/ike.tsv"
+}
+head -n 5 -- "$plan" > "$fixture/wrong-event.plan"
+printf 'recipe\t1\t%s\t%s\t0\n' "$(hex build)" "$(hex "$recipe changed")" >> "$fixture/wrong-event.plan"
+check_wrong_plan wrong-event 'planned event mismatch' "$fixture/first attempt/ike.tsv"
+cmp -- "$fixture/expected" "$fixture/wrong-event/result"
+
 try { "$grease" "$prepared" "$fixture/first attempt" } > "$fixture/refused.stdout" 2> "$fixture/refused.stderr"
 if (_error.code !== 2) { exit 1 }
 grep -Fq 'already exists' "$fixture/refused.stderr"
@@ -136,6 +156,12 @@ if (_error.code === 0) { exit 1 }
 test ! -e "$fixture/zero recipes/result"
 grep -Fxq 'final_result	PASS' "$fixture/zero recipes/ike.tsv"
 grep -Fq 'required recipe' "$fixture/refused.stderr"
+
+# The previous test used a plan with one required recipe. This one supplies
+# a syntactically complete header with no events for the same fresh target.
+head -n 4 -- "$plan" > "$fixture/empty-plan.plan"
+check_wrong_plan empty-plan 'plan requires at least one recipe' "$fixture/zero recipes/ike.tsv"
+test ! -e "$fixture/empty-plan/result"
 
 # The attempt retains the actual failed build and recipe exits for diagnosis.
 printf '%s\n' 'failure depends on' '    exit 7' >> "$source/Ikefile"

@@ -38,3 +38,13 @@ same raw bytes at its working path. Configured Git content filters and index
 flags hiding tracked files cause refusal. Submodule and untracked inputs must
 be admitted separately by the caller that owns the source closure.
 This is disposable host preparation, prior to joint caller integration.
+
+## Independent event checks
+
+The caller can supply an intact header and a matching digest for a plan
+that names the wrong recipe. Keep the exact plan bytes in the fixture,
+execute the real recipe and require the verifier to reject the event.
+Compare both the output and the successful Ike receipt to the clean run.
+A header with no events must also fail even when Ike returns zero and
+reports a successful build with no recipes. A digest mismatch, a failed
+build or a preflight refusal cannot satisfy either test.
